@@ -1,0 +1,7 @@
+# expect: env['KRAMA_AZURE_CONNECTION_STRING']['valueFrom']['secretKeyRef'] == {'name': 'krama-blob', 'key': 'connectionString'}
+# expect: env['KRAMA_AZURE_CONTAINER']['value'] == 'krama' and 'KRAMA_AZURE_ACCOUNT_URL' not in env
+# expect: not any(k.startswith('KRAMA_S3') for k in env)
+# expect: volumes['data']['persistentVolumeClaim']['claimName'] == 'krama-data'
+provisioner:
+  enabled: false
+objectStore: { type: azure, azure: { container: krama, connectionString: { existingSecret: krama-blob } } }

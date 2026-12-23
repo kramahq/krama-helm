@@ -1,0 +1,7 @@
+# expect: 'ClusterRoleBinding/krama-system.krama-sandbox-manager' in objs
+# expect: objs['ClusterRoleBinding/krama-system.krama-sandbox-manager']['roleRef']['name'] == 'krama-system.krama-sandbox-manager'
+provisioner:
+  runnerImage: ghcr.io/kramahq/runner:example
+  namespacePrefix: second
+clusterScope: { uniqueNames: true }
+rbac: { scope: cluster }

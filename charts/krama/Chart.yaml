@@ -2,7 +2,7 @@ apiVersion: v2
 name: krama
 description: The Krama server (control plane) on Kubernetes, with the RBAC its Kubernetes sandbox provisioner needs.
 type: application
-version: 0.1.2
+version: 0.2.0
 appVersion: '0.1.0'
 kubeVersion: '>=1.30.0-0'
 home: https://github.com/kramahq/krama

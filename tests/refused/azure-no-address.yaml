@@ -1,0 +1,4 @@
+# error: needs objectStore.azure.accountUrl
+provisioner:
+  enabled: false
+objectStore: { type: azure, azure: { container: a } }

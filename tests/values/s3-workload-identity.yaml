@@ -1,0 +1,12 @@
+# expect: not any(k.startswith('AWS_') for k in env)
+# expect: volumes['data']['ephemeral']['volumeClaimTemplate']['spec']['resources']['requests']['storage'] == '50Gi'
+# expect: volumes['data']['ephemeral']['volumeClaimTemplate']['spec']['storageClassName'] == 'fast'
+provisioner:
+  runnerImage: ghcr.io/kramahq/runner:example
+replicaCount: 3
+databaseUrl: { existingSecret: krama-postgres }
+identityKey: { existingSecret: krama-identity-key }
+accessToken: { existingSecret: krama-token }
+persistence: { enabled: false, perPod: { enabled: true, size: 50Gi, storageClass: fast } }
+objectStore: { type: s3, s3: { bucket: krama, region: eu-central-1 } }
+serviceAccount: { annotations: { eks.amazonaws.com/role-arn: 'arn:aws:iam::111122223333:role/krama' } }

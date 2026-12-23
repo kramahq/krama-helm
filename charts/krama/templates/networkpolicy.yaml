@@ -1,0 +1,75 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $in := .Values.networkPolicy.ingress }}
+{{- $out := .Values.networkPolicy.egress }}
+# What the server talks to: DNS, Postgres, the Kubernetes API (to run sandboxes), object storage, and git hosts, model and
+# identity providers over https. Sandboxes and runners connect to the server; it never connects to them. Replicas reach each
+# other through Postgres.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "krama.fullname" . }}
+  labels: {{- include "krama.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "krama.selectorLabels" . | nindent 6 }}
+  policyTypes: [Ingress{{ if $out.enabled }}, Egress{{ end }}]
+  ingress:
+    - ports: [{ port: http, protocol: TCP }]
+      {{- if $in.from }}
+      from:
+        {{- toYaml $in.from | nindent 8 }}
+        {{- if .Values.provisioner.enabled }}
+        # The sandboxes, which dial in: the server makes their namespaces, with this label.
+        - namespaceSelector: { matchLabels: { krama.dev/managed: 'true' } }
+        {{- end }}
+      {{- end }}
+  {{- if $out.enabled }}
+  egress:
+    - to: {{- toYaml $out.dns.to | nindent 8 }}
+      ports:
+        {{- range $out.dns.ports }}
+        - { port: {{ . }}, protocol: UDP }
+        - { port: {{ . }}, protocol: TCP }
+        {{- end }}
+    {{- if and .Values.databaseUrl.existingSecret $out.postgres.ports }}
+    # Postgres
+    {{- include "krama.egressRule" $out.postgres | nindent 4 }}
+    {{- end }}
+    {{- if and .Values.provisioner.enabled $out.kubernetesApi.ports }}
+    # The Kubernetes API
+    {{- include "krama.egressRule" $out.kubernetesApi | nindent 4 }}
+    {{- end }}
+    {{- if .Values.objectStore.type }}
+    {{- $url := ternary .Values.objectStore.s3.endpoint .Values.objectStore.azure.accountUrl (eq .Values.objectStore.type "s3") }}
+    {{- $port := include "krama.urlPort" (default "https://" $url) | int }}
+    {{- if or $out.objectStore.to $out.objectStore.ports (ne $port 443) }}
+    # Object storage
+    {{- include "krama.egressRule" (dict "to" $out.objectStore.to "ports" (default (list $port) $out.objectStore.ports)) | nindent 4 }}
+    {{- end }}
+    {{- end }}
+    {{- if $out.internet.ports }}
+    # The public internet, without the private ranges and the cloud metadata address
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16]
+        - ipBlock:
+            cidr: ::/0
+            except: [fc00::/7, fe80::/10]
+      ports: {{- include "krama.tcpPorts" $out.internet.ports | nindent 8 }}
+    {{- end }}
+    {{- with $out.extra }}{{ toYaml . | nindent 4 }}{{ end }}
+  {{- end }}
+{{- end }}
+
+{{- define "krama.tcpPorts" -}}
+{{- range $i, $p := . }}{{ if $i }}{{ "\n" }}{{ end }}- { port: {{ $p }}, protocol: TCP }{{ end -}}
+{{- end -}}
+
+{{- /* (dict "to" [] "ports" []): the ports, to the peers named or to any address. */ -}}
+{{- define "krama.egressRule" -}}
+- ports: {{- include "krama.tcpPorts" .ports | nindent 4 }}
+  {{- with .to }}
+  to: {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end -}}

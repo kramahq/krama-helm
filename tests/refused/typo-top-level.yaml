@@ -1,0 +1,4 @@
+# error: persistance
+provisioner:
+  enabled: false
+persistance: { size: 10Gi }

@@ -1,0 +1,17 @@
+# Krama with its files in the SeaweedFS of examples/seaweedfs-values.yaml, and several replicas with no shared volume.
+# Needs a server version that supports object storage: none is released yet.
+replicaCount: 2
+provisioner:
+  runnerImage: ghcr.io/kramahq/runner:example # yours, pinned
+databaseUrl: { existingSecret: krama-postgres }
+identityKey: { existingSecret: krama-identity-key }
+accessToken: { existingSecret: krama-token }
+persistence: { enabled: false }
+objectStore:
+  type: s3
+  s3:
+    bucket: krama
+    region: us-east-1 # SeaweedFS does not mind which
+    endpoint: http://seaweedfs-all-in-one.krama-system.svc:8333
+    forcePathStyle: true
+    credentials: { existingSecret: krama-s3 }

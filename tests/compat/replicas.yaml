@@ -1,0 +1,6 @@
+provisioner:
+  runnerImage: ghcr.io/kramahq/runner:example
+replicaCount: 3
+databaseUrl: { existingSecret: krama-postgres }
+identityKey: { existingSecret: krama-identity-key }
+persistence: { accessMode: ReadWriteMany, storageClass: shared }

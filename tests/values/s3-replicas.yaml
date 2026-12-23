@@ -1,0 +1,22 @@
+# expect: env['KRAMA_OBJECT_STORE']['value'] == 's3' and env['KRAMA_S3_BUCKET']['value'] == 'krama'
+# expect: env['KRAMA_S3_ENDPOINT']['value'] == 'https://0123.r2.cloudflarestorage.com' and env['KRAMA_S3_REGION']['value'] == 'auto'
+# expect: env['AWS_SECRET_ACCESS_KEY']['valueFrom']['secretKeyRef'] == {'name': 'krama-r2', 'key': 'secret'}
+# expect: 'KRAMA_S3_FORCE_PATH_STYLE' not in env and env['KRAMA_OBJECT_STORE_PREFIX']['value'] == 'prod'
+# expect: volumes['data'] == {'name': 'data', 'emptyDir': {'sizeLimit': '10Gi'}}
+# expect: objs['Deployment/krama']['spec']['strategy']['type'] == 'RollingUpdate'
+# expect: 'KRAMA_TOKEN' in env and not any(k.startswith('PersistentVolumeClaim') for k in objs)
+provisioner:
+  runnerImage: ghcr.io/kramahq/runner:example
+replicaCount: 3
+databaseUrl: { existingSecret: krama-postgres }
+identityKey: { existingSecret: krama-identity-key }
+accessToken: { existingSecret: krama-token }
+persistence: { enabled: false, emptyDir: { sizeLimit: 10Gi } }
+objectStore:
+  type: s3
+  prefix: prod
+  s3:
+    bucket: krama
+    region: auto
+    endpoint: https://0123.r2.cloudflarestorage.com
+    credentials: { existingSecret: krama-r2, accessKeyIdKey: id, secretAccessKeyKey: secret }

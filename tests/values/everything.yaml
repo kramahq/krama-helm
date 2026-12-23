@@ -1,0 +1,26 @@
+# Most features at once, to catch what clashes.
+# expect: len(objs) >= 14
+provisioner:
+  runnerImage: ghcr.io/kramahq/runner:example
+  namespacePrefix: second
+replicaCount: 3
+databaseUrl: { existingSecret: krama-postgres }
+identityKey: { existingSecret: krama-identity-key }
+clusterScope: { uniqueNames: true }
+accessToken: { existingSecret: krama-token }
+publicUrl: https://krama.example.com
+persistence: { enabled: false, perPod: { enabled: true } }
+objectStore: { type: s3, s3: { bucket: krama, endpoint: 'http://seaweedfs.storage.svc:8333', forcePathStyle: true, credentials: { existingSecret: krama-s3 } } }
+config: { identity: { inline: { connections: [] } }, policy: { inline: { platformAdmins: [admin@example.com] } } }
+customCA: { existingSecret: corporate-ca }
+extraEnv: [{ name: A, value: b }]
+extraVolumes: [{ name: more, emptyDir: {} }]
+extraVolumeMounts: [{ name: more, mountPath: /more }]
+initContainers: [{ name: wait, image: 'busybox:1.37', command: ['true'] }]
+ingress: { enabled: true, hosts: [{ host: krama.example.com }] }
+httpRoute: { enabled: true, parentRefs: [{ name: shared }] }
+networkPolicy: { enabled: true }
+metrics: { enabled: true, tokenSecret: { existingSecret: krama-metrics }, serviceMonitor: { enabled: true } }
+topologySpreadConstraints: [{ maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway }]
+podLabels: { team: platform }
+podAnnotations: { a: b }

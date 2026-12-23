@@ -1,7 +1,8 @@
 # How many control-plane replicas run. One (the default) keeps an embedded database or a ReadWriteOnce volume workable. Several
-# (M13.6b) need what they share to be shared: a Postgres database (`databaseUrl`), the identity key (`identityKey`) and a
-# volume every pod can write (`persistence.accessMode: ReadWriteMany`, or an `existingClaim`), because artifacts, packs and git
-# mirrors are files under /data until they move to object storage. The chart refuses to render several replicas without them.
+# (M13.6b) need what they share to be shared: a Postgres database (`databaseUrl`), the identity key (`identityKey`) and the
+# files under /data, either on a volume every pod can write (`persistence.accessMode: ReadWriteMany`, or an `existingClaim`)
+# or in object storage (`objectStore`, which needs a server version that supports it). The chart refuses to render several
+# replicas without them.
 # Runs are driven by one replica at a time and a runner may connect to any of them, so no session affinity is needed.
 replicaCount: 1
 
@@ -31,6 +32,13 @@ imagePullSecrets: []
 
 fullnameOverride: ''
 
+# Two releases on one cluster. ClusterRoles, the admission policy and the PriorityClasses belong to the whole cluster, and by
+# default are named after the release alone (the PriorityClasses have fixed names), so a second release collides with the first
+# and Helm refuses it. `uniqueNames: true` puts the namespace in those names. Turn it on in the NEW release only, with a
+# `provisioner.namespacePrefix` of its own: the names of an installed release must not change.
+clusterScope:
+  uniqueNames: false
+
 # The address people and sandboxes use to reach the server from outside (https, no trailing slash). Used for links the
 # server hands out. Leave empty on a test cluster that is reached through a port-forward or the node address.
 publicUrl: ''
@@ -43,6 +51,83 @@ service:
   sessionAffinity: None
   # For type NodePort: the node port (30000-32767). Lets a server outside the cluster reach this one, and the other way round.
   nodePort: null
+  labels: {}
+  annotations: {}
+  # For type LoadBalancer.
+  loadBalancerClass: ''
+  loadBalancerSourceRanges: []
+  # `Local` keeps the client's address, for types LoadBalancer and NodePort. Empty: the cluster's default.
+  externalTrafficPolicy: ''
+  # Empty: the cluster's default. For dual stack: PreferDualStack.
+  ipFamilyPolicy: ''
+  ipFamilies: []
+
+# An Ingress. Runners and browsers keep long-lived connections (WebSocket and server-sent events): see "Expose the server"
+# in the README for the proxy timeouts to set with annotations. Set publicUrl to the same https address.
+ingress:
+  enabled: false
+  className: ''
+  labels: {}
+  annotations: {}
+  hosts: []
+  #  - host: krama.example.com
+  #    paths: [{ path: /, pathType: Prefix }]   # the default
+  tls: []
+  #  - secretName: krama-tls
+  #    hosts: [krama.example.com]
+
+# A Gateway API HTTPRoute (gateway.networking.k8s.io/v1). TLS ends at the Gateway you name here.
+httpRoute:
+  enabled: false
+  labels: {}
+  annotations: {}
+  parentRefs: []
+  #  - { name: shared-gateway, namespace: gateways, sectionName: https }
+  hostnames: []
+  # HTTPRoute timeouts, for example `{ request: 0s, backendRequest: 0s }` (0s: none). An optional feature of the Gateway API:
+  # check that your controller supports it.
+  timeouts: {}
+  # Filters for the one rule, as in the Gateway API.
+  filters: []
+
+# Who may talk to the server's pods, and what they may reach. Needs a CNI that enforces NetworkPolicy. This is about the
+# server; the sandboxes' own policies are made by the server from provisioner.egress. In a standalone install the agents run
+# in the server's pod, so this policy is theirs too.
+networkPolicy:
+  enabled: false
+  ingress:
+    # Peers that may connect to port 4747 (NetworkPolicyPeer entries). Empty: anyone. When set, name everything that connects:
+    # the ingress controller or gateway, the metrics scraper. This server's sandboxes are always added.
+    from: []
+    #  - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress } }
+  egress:
+    # Off: the policy covers incoming traffic only.
+    enabled: true
+    dns:
+      # Where cluster DNS runs. Change it for a node-local cache (an ipBlock) or OpenShift (namespace openshift-dns, port 5353).
+      to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+      ports: [53]
+    # Only with databaseUrl. Empty `to`: any address, on these ports.
+    postgres:
+      to: []
+      ports: [5432]
+    # Only with provisioner.enabled. A policy sees the API server's own address and port, not its Service's, and they differ
+    # per cluster. Empty `to`: any address on these ports, private ones too. Narrow it with an ipBlock where you know it.
+    kubernetesApi:
+      to: []
+      ports: [443, 6443]
+    # Only with objectStore.type. A store on the public internet over https is covered by `internet`. For one in the cluster or
+    # behind a private endpoint, name it here. Empty `ports`: the port in the store's address.
+    objectStore:
+      to: []
+      ports: []
+    # Public addresses: model providers, git hosts, identity providers, object storage. Private ranges and the cloud metadata
+    # address are left out. Empty `ports`: none.
+    internet:
+      ports: [443]
+    # More rules (NetworkPolicyEgressRule entries): a private git host, a proxy, Vault, git over ssh.
+    extra: []
 
 persistence:
   enabled: true
@@ -51,11 +136,87 @@ persistence:
   existingClaim: ''
   # ReadWriteMany is needed for more than one replica (a claim of your own with `existingClaim` does as well).
   accessMode: ReadWriteOnce
+  # Leaves the claim, and the data on it, when the release is uninstalled or stops using it. Delete it yourself when you mean to.
+  keepOnUninstall: true
+  annotations: {}
+  # The emptyDir behind /data when `enabled` is false, for example { sizeLimit: 10Gi }.
+  emptyDir: {}
+  # Instead of that emptyDir, a volume of its own for each pod, made and deleted with the pod: a cache next to objectStore.
+  perPod:
+    enabled: false
+    size: 10Gi
+    storageClass: ''
+
+# Where files such as artifacts are kept. Empty `type`: on disk, under /data.
+#
+# NEEDS A SERVER VERSION THAT SUPPORTS OBJECT STORAGE. None is released yet. An older server ignores these settings without a
+# word and writes to /data, so with `persistence.enabled: false` its files are lost with the pod.
+#
+# With it, several replicas need no shared volume: set `persistence.enabled: false` and each pod has its own /data. The
+# database, the identity key and the access token must then come from Secrets, and the chart says so when they do not.
+objectStore:
+  # `s3` (AWS S3, Cloudflare R2, SeaweedFS and others that speak S3) or `azure` (Azure Blob Storage).
+  type: ''
+  # A folder in the bucket or container, when others use it too.
+  prefix: ''
+  s3:
+    bucket: ''
+    region: ''
+    # Only for a store that is not AWS, for example https://<account>.r2.cloudflarestorage.com
+    endpoint: ''
+    # The bucket in the path and not in the host name. SeaweedFS and most stores inside a cluster need it.
+    forcePathStyle: false
+    # An existing Secret with an access key. Empty: workload identity (annotate serviceAccount), or what the node provides.
+    credentials:
+      existingSecret: ''
+      accessKeyIdKey: AWS_ACCESS_KEY_ID
+      secretAccessKeyKey: AWS_SECRET_ACCESS_KEY
+  azure:
+    # https://<account>.blob.core.windows.net
+    accountUrl: ''
+    container: ''
+    # An existing Secret with a connection string. Empty: workload identity (annotate serviceAccount and label the pod).
+    connectionString:
+      existingSecret: ''
+      key: connectionString
 
 # Where the server keeps its data. Absent: an embedded database in /data.
 databaseUrl:
   existingSecret: ''
   key: url
+
+# The access token that signs in as the local administrator (at least 16 characters). Absent: the server writes one to
+# /data/token on its first start.
+accessToken:
+  existingSecret: ''
+  key: token
+
+# The two files the server reads at start. For each give `inline` (a map here, or JSON text with --set-file), or the name of a
+# Secret or ConfigMap of yours. A file set here is used in place of the one under /data. The pod restarts when `inline`
+# changes; after a change to an object of yours, restart it with `kubectl rollout restart`.
+config:
+  # identity.json: sign-in with identity providers. Inline goes into a Secret. It names the environment variable that holds
+  # each client secret (`clientSecretEnv`), and not the secret itself: give those with envFromSecrets.
+  identity:
+    inline: {}
+    existingSecret: ''
+    existingConfigMap: ''
+    key: identity.json
+  # policy.json: what the operator allows, whatever a pack or a run asks for. Inline goes into a ConfigMap.
+  policy:
+    inline: {}
+    existingSecret: ''
+    existingConfigMap: ''
+    key: policy.json
+
+# Certificates of a private CA (PEM), in a Secret or ConfigMap of yours. They are added to the public ones the server trusts.
+# This covers the server's own pod, not the sandboxes.
+customCA:
+  existingSecret: ''
+  existingConfigMap: ''
+  key: ca.crt
+  # The same for git, which the server runs. An init container joins the image's certificates and yours in one file.
+  git: true
 
 # The key that encrypts identity secrets in the database (32 bytes as base64). Absent: a key file in /data.
 identityKey:
@@ -65,10 +226,21 @@ identityKey:
 # Extra environment: plain values, and a Secret whose keys become variables (for API keys: KRAMA_SECRET_<NAME>).
 env: {}
 envFromSecrets: []
+# The same as Kubernetes writes them: EnvVar entries (with valueFrom) and EnvFromSource entries.
+extraEnv: []
+extraEnvFrom: []
+
+# Added to the server's pod as they are. The volume names data, home, tmp, identity, policy, custom-ca and ca-bundle are taken.
+extraVolumes: []
+extraVolumeMounts: []
+initContainers: []
 
 serviceAccount:
   create: true
   name: ''
+  labels: {}
+  # For workload identity, for example `eks.amazonaws.com/role-arn`.
+  annotations: {}
 
 # Sandboxes for hosted runs (--provisioner kubernetes).
 provisioner:
@@ -187,6 +359,15 @@ metrics:
   enabled: false
   # A Secret that holds the bearer token the scraper sends (required when enabled).
   tokenSecret: { existingSecret: '', key: token }
+  # A ServiceMonitor for the Prometheus Operator, which sends that token. Needs `enabled` and the operator's CRDs.
+  serviceMonitor:
+    enabled: false
+    # What your Prometheus selects ServiceMonitors by, for example { release: kube-prometheus-stack }.
+    labels: {}
+    interval: 30s
+    scrapeTimeout: ''
+    relabelings: []
+    metricRelabelings: []
 
 # The emptyDir behind /home/krama. Small and in memory suits a server whose agents run elsewhere. Agents that run in this
 # pod keep session files and caches here: give them disk, for example `{ sizeLimit: 2Gi }`.
@@ -200,4 +381,22 @@ resources:
 nodeSelector: {}
 tolerations: []
 affinity: {}
+# A constraint without a labelSelector gets this release's.
+topologySpreadConstraints: []
+# The server's own PriorityClass (the sandboxes' are under provisioner). It must exist.
+priorityClassName: ''
 podAnnotations: {}
+podLabels: {}
+
+# The security contexts of the pod and its container. What you set is merged into these, and null leaves a field out. On
+# OpenShift the platform picks the user: set runAsUser, runAsGroup and fsGroup to null.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile: { type: RuntimeDefault }
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: { drop: [ALL] }

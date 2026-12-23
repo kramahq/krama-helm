@@ -1,0 +1,11 @@
+# expect: pod['priorityClassName'] == 'platform'
+# expect: pod['topologySpreadConstraints'][0]['labelSelector']['matchLabels'] == {'app.kubernetes.io/name': 'krama', 'app.kubernetes.io/instance': 'krama'}
+# expect: pod['topologySpreadConstraints'][1]['labelSelector'] == {'matchLabels': {'a': 'b'}}
+# expect: pod['securityContext']['runAsUser'] == 20000 and pod['securityContext']['fsGroup'] == 10001
+provisioner:
+  enabled: false
+priorityClassName: platform
+topologySpreadConstraints:
+  - { maxSkew: 1, topologyKey: topology.kubernetes.io/zone, whenUnsatisfiable: ScheduleAnyway }
+  - { maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: DoNotSchedule, labelSelector: { matchLabels: { a: b } } }
+podSecurityContext: { runAsUser: 20000 }

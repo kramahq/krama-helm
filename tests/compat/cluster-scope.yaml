@@ -1,0 +1,6 @@
+provisioner:
+  runnerImage: ghcr.io/kramahq/runner:example
+  priorityClasses: { create: false }
+  autoscaling: { enabled: false, protectClaimed: false }
+rbac: { scope: cluster }
+persistence: { enabled: false }

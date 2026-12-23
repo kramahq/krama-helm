@@ -5,7 +5,7 @@
 apiVersion: scheduling.k8s.io/v1
 kind: PriorityClass
 metadata:
-  name: {{ $c.active.name }}
+  name: {{ include "krama.priorityClassName" (dict "ctx" $ "name" $c.active.name) }}
   labels: {{- include "krama.labels" . | nindent 4 }}
 value: {{ $c.active.value }}
 preemptionPolicy: PreemptLowerPriority
@@ -15,7 +15,7 @@ description: A Krama sandbox that holds a run, or a dense sandbox of an organisa
 apiVersion: scheduling.k8s.io/v1
 kind: PriorityClass
 metadata:
-  name: {{ $c.warm.name }}
+  name: {{ include "krama.priorityClassName" (dict "ctx" $ "name" $c.warm.name) }}
   labels: {{- include "krama.labels" . | nindent 4 }}
 value: {{ $c.warm.value }}
 preemptionPolicy: Never

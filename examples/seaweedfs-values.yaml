@@ -1,0 +1,23 @@
+# Values for SeaweedFS's own chart (seaweedfs/seaweedfs, pinned to 4.59.0), as the object store of a small Krama install:
+# one pod with one volume and one bucket. Nothing is replicated: the data is as safe as that volume. For more, run the
+# master, volume and filer components of the same chart apart, with replication, as its documentation describes.
+#
+# README.md, "SeaweedFS inside the cluster", has the commands and the Secret `seaweedfs-s3` this file names.
+allInOne:
+  enabled: true
+  s3:
+    enabled: true
+    enableAuth: true
+    existingConfigSecret: seaweedfs-s3
+    createBuckets:
+      - name: krama
+  data:
+    type: persistentVolumeClaim
+    size: 50Gi
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { memory: 2Gi }
+# The separate components are not used here.
+master: { enabled: false }
+volume: { enabled: false }
+filer: { enabled: false }

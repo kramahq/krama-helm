@@ -1,0 +1,2 @@
+provisioner:
+  runnerImage: ghcr.io/kramahq/runner:example

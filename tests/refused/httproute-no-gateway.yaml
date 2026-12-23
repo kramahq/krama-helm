@@ -1,0 +1,4 @@
+# error: needs httpRoute.parentRefs
+provisioner:
+  enabled: false
+httpRoute: { enabled: true }

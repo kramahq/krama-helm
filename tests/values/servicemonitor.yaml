@@ -1,0 +1,9 @@
+# expect: objs['ServiceMonitor/krama']['spec']['endpoints'][0]['authorization']['credentials'] == {'name': 'krama-metrics', 'key': 'token'}
+# expect: objs['ServiceMonitor/krama']['spec']['selector']['matchLabels'].items() <= objs['Service/krama']['metadata']['labels'].items()
+# expect: objs['ServiceMonitor/krama']['metadata']['labels']['release'] == 'prometheus'
+provisioner:
+  enabled: false
+metrics:
+  enabled: true
+  tokenSecret: { existingSecret: krama-metrics }
+  serviceMonitor: { enabled: true, labels: { release: prometheus }, scrapeTimeout: 10s }

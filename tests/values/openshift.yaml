@@ -1,0 +1,5 @@
+# expect: pod['securityContext'] == {'runAsNonRoot': True, 'seccompProfile': {'type': 'RuntimeDefault'}}
+# expect: pod['containers'][0]['securityContext']['capabilities'] == {'drop': ['ALL']}
+provisioner:
+  enabled: false
+podSecurityContext: { runAsUser: null, runAsGroup: null, fsGroup: null }

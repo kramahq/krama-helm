@@ -1,0 +1,2 @@
+# error: /provisioner/enabled
+provisioner: { enabled: 'false' }

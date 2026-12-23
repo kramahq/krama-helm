@@ -1,0 +1,4 @@
+# error: needs metrics.enabled
+provisioner:
+  enabled: false
+metrics: { serviceMonitor: { enabled: true } }

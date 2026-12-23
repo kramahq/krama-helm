@@ -1,0 +1,8 @@
+# error: needs accessToken.existingSecret
+provisioner:
+  enabled: false
+replicaCount: 3
+databaseUrl: { existingSecret: krama-postgres }
+identityKey: { existingSecret: krama-identity-key }
+objectStore: { type: s3, s3: { bucket: krama } }
+persistence: { enabled: false }

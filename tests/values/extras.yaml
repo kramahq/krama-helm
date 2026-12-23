@@ -1,0 +1,18 @@
+# expect: [c['name'] for c in pod['initContainers']] == ['ca-bundle', 'wait']
+# expect: env['NODE_EXTRA_CA_CERTS']['value'] == '/etc/krama/ca/root.pem'
+# expect: env['GIT_SSL_CAINFO']['value'] == '/etc/krama/ca-bundle/ca.crt'
+# expect: env['FROM_FIELD']['valueFrom']['fieldRef']['fieldPath'] == 'metadata.name'
+# expect: pod['containers'][0]['envFrom'] == [{'secretRef': {'name': 'krama-keys'}}, {'configMapRef': {'name': 'more'}}]
+# expect: volumes['jwk']['secret']['secretName'] == 'krama-jwk'
+# expect: pod['containers'][0]['volumeMounts'][-1]['mountPath'] == '/etc/krama-jwk'
+# expect: pod['initContainers'][0]['securityContext'] == pod['containers'][0]['securityContext']
+provisioner:
+  enabled: false
+env: { KRAMA_RECOVERY: manual }
+envFromSecrets: [krama-keys]
+extraEnv: [{ name: FROM_FIELD, valueFrom: { fieldRef: { fieldPath: metadata.name } } }]
+extraEnvFrom: [{ configMapRef: { name: more } }]
+extraVolumes: [{ name: jwk, secret: { secretName: krama-jwk } }]
+extraVolumeMounts: [{ name: jwk, mountPath: /etc/krama-jwk, readOnly: true }]
+initContainers: [{ name: wait, image: 'busybox:1.37', command: ['true'] }]
+customCA: { existingConfigMap: corporate-ca, key: root.pem }

@@ -1,4 +1,14 @@
 Krama is installed as {{ include "krama.fullname" . }} in {{ .Release.Namespace }}.
+{{- if and (or .Values.ingress.enabled .Values.httpRoute.enabled) (not .Values.publicUrl) }}
+
+WARNING: the server is exposed but publicUrl is empty. Set it to the https address people use: links, sign-in and runners
+need it.
+{{- end }}
+{{- if .Values.objectStore.type }}
+
+WARNING: objectStore needs a server version that supports object storage. An older one ignores the setting and writes to
+/data{{ if not .Values.persistence.enabled }}, which here is lost with the pod{{ end }}. Check the release notes of the version you run ({{ default .Chart.AppVersion .Values.image.tag }}).
+{{- end }}
 
 Reach it from your machine:
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "krama.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}

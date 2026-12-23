@@ -1,0 +1,4 @@
+# error: scope
+provisioner:
+  runnerImage: ghcr.io/kramahq/runner:example
+rbac: { scope: namespace }

@@ -1,0 +1,16 @@
+provisioner:
+  enabled: false
+# A standalone instance with room for agents, reached on a node port.
+x-anchor: &disk { sizeLimit: 4Gi, medium: null }
+image: { repository: registry.example.com/krama/server, tag: standalone-1, pullPolicy: Always }
+imagePullSecrets: [{ name: pull }]
+publicUrl: https://krama.example.com
+service: { type: NodePort, nodePort: 30747 }
+homeVolume: *disk
+persistence: { size: 20Gi, storageClass: fast }
+env: { KRAMA_CORS_ORIGINS: https://a.example.com, KRAMA_MAX_UPLOAD_MB: 200, KRAMA_ATTACHMENTS_LINK: true }
+envFromSecrets: [krama-keys, more-keys]
+resources: { requests: { cpu: 1, memory: 2Gi }, limits: { memory: 8Gi } }
+podAnnotations: { example.com/a: b }
+nodeSelector: { pool: a }
+tolerations: [{ key: dedicated, operator: Exists }]

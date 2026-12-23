@@ -4,6 +4,9 @@ kind: PersistentVolumeClaim
 metadata:
   name: {{ include "krama.fullname" . }}-data
   labels: {{- include "krama.labels" . | nindent 4 }}
+  {{- with merge (ternary (dict "helm.sh/resource-policy" "keep") (dict) .Values.persistence.keepOnUninstall) .Values.persistence.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
 spec:
   accessModes: [{{ .Values.persistence.accessMode | default "ReadWriteOnce" }}]
   {{- if .Values.persistence.storageClass }}

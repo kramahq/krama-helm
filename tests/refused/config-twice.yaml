@@ -1,0 +1,4 @@
+# error: config.policy: set only one
+provisioner:
+  enabled: false
+config: { policy: { inline: { a: 1 }, existingSecret: b } }
