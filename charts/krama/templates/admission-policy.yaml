@@ -1,0 +1,49 @@
+{{- if and .Values.provisioner.enabled .Values.rbac.create .Values.admissionPolicy.enabled (eq .Values.rbac.scope "perNamespace") }}
+# The server's service account may create namespaces and RoleBindings cluster-wide (it must, to set up an organisation on
+# first use), so RBAC alone cannot stop it from binding itself into kube-system. This policy does: it may create only
+# namespaces named <prefix>-* that carry the Krama labels, and a RoleBinding only in such a namespace, only to the sandbox
+# role, only for itself.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "krama.fullname" . }}-provisioner-scope
+  labels: {{- include "krama.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ['']
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [namespaces]
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [rolebindings]
+  matchConditions:
+    - name: from-the-krama-server
+      expression: request.userInfo.username == {{ include "krama.serviceAccountUser" . | quote }}
+  validations:
+    - expression: >-
+        request.resource.resource != 'namespaces' || (
+        object.metadata.name.startsWith({{ printf "%s-" .Values.provisioner.namespacePrefix | quote }}) &&
+        has(object.metadata.labels) && 'krama.dev/managed' in object.metadata.labels &&
+        object.metadata.labels['krama.dev/managed'] == 'true')
+      message: The Krama server may create only namespaces named {{ .Values.provisioner.namespacePrefix }}-* with the label krama.dev/managed=true.
+    - expression: >-
+        request.resource.resource != 'rolebindings' || (
+        has(namespaceObject.metadata.labels) && 'krama.dev/managed' in namespaceObject.metadata.labels &&
+        namespaceObject.metadata.labels['krama.dev/managed'] == 'true' &&
+        object.roleRef.kind == 'ClusterRole' && object.roleRef.name == {{ include "krama.sandboxRole" . | quote }} &&
+        object.subjects.all(s, s.kind == 'ServiceAccount' && s.name == {{ include "krama.serviceAccountName" . | quote }} && s.namespace == {{ .Release.Namespace | quote }}))
+      message: The Krama server may bind only its own sandbox role, to itself, in a namespace it manages.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "krama.fullname" . }}-provisioner-scope
+  labels: {{- include "krama.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "krama.fullname" . }}-provisioner-scope
+  validationActions: [Deny]
+{{- end }}

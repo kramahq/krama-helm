@@ -1,0 +1,11 @@
+{{- if and (gt (int (default 1 .Values.replicaCount)) 1) .Values.podDisruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "krama.fullname" . }}
+  labels: {{- include "krama.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels: {{- include "krama.selectorLabels" . | nindent 6 }}
+{{- end }}

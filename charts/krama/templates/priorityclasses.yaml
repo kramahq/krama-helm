@@ -1,0 +1,24 @@
+{{- if and .Values.provisioner.enabled .Values.provisioner.priorityClasses.create }}
+{{- $c := .Values.provisioner.priorityClasses }}
+# Who gives way on the sandbox nodes (M13.6c). A pod that holds a run outranks the pods of a warm pool, which any other pod
+# may displace, and which never displace anyone themselves. See deploy/kubernetes/RUNBOOK.md, "Autoscaling the sandbox nodes".
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: {{ $c.active.name }}
+  labels: {{- include "krama.labels" . | nindent 4 }}
+value: {{ $c.active.value }}
+preemptionPolicy: PreemptLowerPriority
+globalDefault: false
+description: A Krama sandbox that holds a run, or a dense sandbox of an organisation.
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: {{ $c.warm.name }}
+  labels: {{- include "krama.labels" . | nindent 4 }}
+value: {{ $c.warm.value }}
+preemptionPolicy: Never
+globalDefault: false
+description: A warm Krama sandbox waiting to be claimed. Any other pod may displace it.
+{{- end }}

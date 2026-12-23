@@ -1,0 +1,100 @@
+{{- if and .Values.provisioner.enabled .Values.rbac.create }}
+{{- $sandboxes := eq .Values.provisioner.mode "agent-sandbox" }}
+# What the server may do, and nothing else (least privilege; see deploy/kubernetes/RUNBOOK.md, "RBAC").
+#
+# 1. <fullname>-provisioner (cluster-wide): create and read namespaces (never change or delete one), create a RoleBinding in
+#    them, and bind exactly one ClusterRole, <fullname>-sandbox-manager.
+# 2. <fullname>-sandbox-manager (a ClusterRole used only through a RoleBinding the server creates in each organisation
+#    namespace): pods, join secrets, quota, limits and network policies in that one namespace, and with agent-sandbox the
+#    Sandbox objects. With rbac.scope=cluster it is bound cluster-wide instead.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "krama.fullname" . }}-provisioner
+  labels: {{- include "krama.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ['']
+    resources: [namespaces]
+    verbs: [get, list, create]
+  {{- if eq .Values.rbac.scope "perNamespace" }}
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings]
+    verbs: [get, list, create, update]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    verbs: [bind]
+    resourceNames: [{{ include "krama.sandboxRole" . }}]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "krama.sandboxRole" . }}
+  labels: {{- include "krama.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ['']
+    resources: [pods]
+    # `update` takes and gives back a run's place in a dense sandbox (a compare-and-set on the pod's annotation).
+    verbs: [get, list, create, update, delete]
+  {{- if $sandboxes }}
+  # Writing a warm sandbox's join file (the token never passes through an API object).
+  - apiGroups: ['']
+    resources: [pods/exec]
+    verbs: [create]
+  {{- end }}
+  - apiGroups: ['']
+    resources: [secrets]
+    verbs: [get, list, create, update, delete]
+  - apiGroups: ['']
+    resources: [resourcequotas, limitranges]
+    verbs: [get, list, create, update]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list, create, update]
+  {{- if .Values.provisioner.autoscaling.protectClaimed }}
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list, create, update]
+  {{- end }}
+  {{- if $sandboxes }}
+  - apiGroups: [agents.x-k8s.io]
+    resources: [sandboxes]
+    verbs: [get, list, create, delete]
+  - apiGroups: [extensions.agents.x-k8s.io]
+    resources: [sandboxtemplates, sandboxwarmpools]
+    verbs: [get, list, create, update]
+  - apiGroups: [extensions.agents.x-k8s.io]
+    resources: [sandboxclaims]
+    verbs: [get, list, create, delete]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "krama.fullname" . }}-provisioner
+  labels: {{- include "krama.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "krama.fullname" . }}-provisioner
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "krama.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- if eq .Values.rbac.scope "cluster" }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "krama.fullname" . }}-sandbox-manager
+  labels: {{- include "krama.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "krama.sandboxRole" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "krama.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,203 @@
+# How many control-plane replicas run. One (the default) keeps an embedded database or a ReadWriteOnce volume workable. Several
+# (M13.6b) need what they share to be shared: a Postgres database (`databaseUrl`), the identity key (`identityKey`) and a
+# volume every pod can write (`persistence.accessMode: ReadWriteMany`, or an `existingClaim`), because artifacts, packs and git
+# mirrors are files under /data until they move to object storage. The chart refuses to render several replicas without them.
+# Runs are driven by one replica at a time and a runner may connect to any of them, so no session affinity is needed.
+replicaCount: 1
+
+replicas:
+  # How long a run's lease lasts without a renewal. A replica that dies is replaced for its runs after about this long
+  # (at once when it shuts down cleanly).
+  leaseSeconds: 30
+  # How often a replica says it is alive; one silent for a few of these is treated as gone.
+  heartbeatSeconds: 5
+  # Seconds a pod gets to hand its runs to the others and close its connections after SIGTERM.
+  terminationGracePeriodSeconds: 60
+
+# Keeps one replica up while nodes are drained. Only rendered with more than one replica.
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+# Spreads the replicas over nodes, softly. Only used with more than one replica.
+spreadReplicas: true
+
+image:
+  repository: ghcr.io/kramahq/server
+  # Defaults to the chart's appVersion. Pin a version or a digest.
+  tag: ''
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+fullnameOverride: ''
+
+# The address people and sandboxes use to reach the server from outside (https, no trailing slash). Used for links the
+# server hands out. Leave empty on a test cluster that is reached through a port-forward or the node address.
+publicUrl: ''
+
+service:
+  type: ClusterIP
+  port: 4747
+  # `ClientIP` keeps a runner's reconnects on the replica it was on, which saves a session reset when its connection drops
+  # and comes back through the Service. It is an optimisation: correctness never depends on it.
+  sessionAffinity: None
+  # For type NodePort: the node port (30000-32767). Lets a server outside the cluster reach this one, and the other way round.
+  nodePort: null
+
+persistence:
+  enabled: true
+  size: 5Gi
+  storageClass: ''
+  existingClaim: ''
+  # ReadWriteMany is needed for more than one replica (a claim of your own with `existingClaim` does as well).
+  accessMode: ReadWriteOnce
+
+# Where the server keeps its data. Absent: an embedded database in /data.
+databaseUrl:
+  existingSecret: ''
+  key: url
+
+# The key that encrypts identity secrets in the database (32 bytes as base64). Absent: a key file in /data.
+identityKey:
+  existingSecret: ''
+  key: key
+
+# Extra environment: plain values, and a Secret whose keys become variables (for API keys: KRAMA_SECRET_<NAME>).
+env: {}
+envFromSecrets: []
+
+serviceAccount:
+  create: true
+  name: ''
+
+# Sandboxes for hosted runs (--provisioner kubernetes).
+provisioner:
+  enabled: true
+  # `pod`: one Pod per run, nothing else to install. `agent-sandbox`: a Sandbox, or a claim on a warm pool (needs the
+  # agent-sandbox controller and CRDs: see deploy/kubernetes/RUNBOOK.md).
+  mode: pod
+  # The runner image. Pin a version or a digest. Required.
+  runnerImage: ''
+  runnerImagePullPolicy: IfNotPresent
+  runnerImagePullSecrets: []
+  # `gvisor` or `kata`; `none` is for a throwaway test only (no kernel isolation).
+  runtimeClassName: gvisor
+  # Where sandboxes dial the control plane. Default: this release's Service.
+  controlUrl: ''
+  # `*` or a comma list of pack ids whose runs are hosted.
+  hostedPacks: '*'
+  namespacePrefix: krama
+  defaultConcurrentRuns: 10
+  warmPoolSize: 0
+  # The sandbox node pool (M13.6c). Krama owns no nodes: a cluster autoscaler (or Karpenter) adds and removes them when sandbox
+  # pods are pending or a node is empty. A sandbox goes ONLY on nodes that can run it under gVisor (runsc installed, RuntimeClass
+  # handler present), so label those nodes, taint them so nothing else lands there, and say so here:
+  #   nodeSelector: the label the sandbox nodes carry, for example { krama.dev/pool: sandbox }.
+  #   tolerations:  the taints they carry, `key=value:Effect,key:Effect`, for example `krama.dev/sandbox=true:NoSchedule`.
+  # Also set runtimeClass.scheduling below so the cluster itself refuses to put a sandboxed pod on a node without the runtime.
+  # See deploy/kubernetes/RUNBOOK.md, "Autoscaling the sandbox nodes".
+  nodeSelector: {}
+  tolerations: ''
+  # PriorityClasses (cluster-scoped, made by this chart when `create` is true). A pod that holds a run outranks everything
+  # else on the sandbox nodes; the pods of a warm pool are the first to give way, and never preempt anything themselves. Keep
+  # `warm.value` above the autoscaler's expendable-pods cutoff (cluster-autoscaler default -10), or warm pods will not make the
+  # node pool grow ahead of demand.
+  priorityClasses:
+    create: true
+    active: { name: krama-sandbox-active, value: 1000 }
+    warm: { name: krama-sandbox-warm, value: -5 }
+  # Sizing warm pools from demand (needs mode: agent-sandbox for there to be pools; in pod mode it only reports). One replica
+  # does it at a time. A pool follows the runs started in `windowMinutes`, keeps `leadMinutes` of them ready, never more than
+  # the organisation's concurrent-runs quota leaves room for or `cap`, and shrinks only after demand stayed low for
+  # `scaleDownMinutes`.
+  autoscaling:
+    enabled: true
+    windowMinutes: 10
+    leadMinutes: 3
+    cap: 10
+    scaleDownMinutes: 5
+    intervalSeconds: 15
+    # A PodDisruptionBudget in each organisation namespace so a pod claimed from a warm pool (which keeps its low priority)
+    # is not preempted or drained. It also holds up a drain of a node with a run on it, until the run ends (at most its lifetime).
+    protectClaimed: true
+  # Named resource sets an organisation's sandboxes get when a run asks for nothing, `name:cpus:memoryMb[:workspaceMb]`
+  # comma separated. A platform administrator gives an organisation one; `defaultClass` is for the rest. Empty: the sandbox.*
+  # defaults below.
+  classes: ''
+  defaultClass: ''
+  # The dense tier (optional, off by default): one long-lived sandbox per organisation (or a small fixed set) that hosts many of
+  # that organisation's runs as separate processes and workspaces. It trades isolation between the organisation's own runs for
+  # start-up time and cost; it never holds another organisation's run and stays inside the organisation's namespace and network
+  # policy. An organisation's administrator opts in; when its pods are full, a run gets a sandbox of its own.
+  dense:
+    enabled: false
+    runsPerPod: 8
+    # Pods one organisation may have, at most 8.
+    pods: 1
+    # `*`, or a comma list of organisation ids that may choose it.
+    orgs: '*'
+    # What one dense pod may use. Empty: the sandbox defaults times runsPerPod (memory, disk) and half that in CPU.
+    cpus: ''
+    memoryMb: ''
+  # What each sandbox may reach, beyond DNS and this server. Everything else is denied; the cloud metadata address
+  # (169.254.169.254) is never allowed.
+  egress:
+    # 443 lets sandboxes reach the model APIs and git hosts on the public internet, but never the private ranges, the node,
+    # the pods or the cluster. Narrow it to named addresses or hosts for a stricter policy and leave this empty.
+    internetPorts: '443'
+    # Comma lists: `203.0.113.0/24@443+22` and `api.anthropic.com@443`. A host is resolved to addresses when a namespace is
+    # set up (and every ten minutes), because a NetworkPolicy knows only addresses.
+    cidrs: ''
+    hosts: ''
+    # When cluster DNS is not CoreDNS in kube-system (a node-local cache, for example).
+    dnsCidrs: ''
+  sandbox:
+    cpus: ''
+    memoryMb: ''
+    pids: ''
+    lifetimeSec: ''
+
+rbac:
+  create: true
+  # `perNamespace` (default): the server can create namespaces and a RoleBinding in each namespace it made, and holds its
+  # pod and secret rights only there. `cluster`: one ClusterRoleBinding with those rights everywhere (simpler, and it lets
+  # the server read every Secret in the cluster: for a throwaway cluster only).
+  scope: perNamespace
+
+# Keeps `perNamespace` honest: the server may create only namespaces named <prefix>-* that carry the Krama labels, and
+# only the one RoleBinding in them (kubernetes 1.30+, ValidatingAdmissionPolicy).
+admissionPolicy:
+  enabled: true
+
+# Creates the RuntimeClass. Leave it off when the cluster already has one.
+runtimeClass:
+  create: false
+  name: gvisor
+  handler: runsc
+  # Where the runtime exists. The cluster adds this selector (and these tolerations) to every pod that names the class, so a
+  # sandbox can never be scheduled on a node without gVisor, whatever else is set. Example:
+  #   scheduling:
+  #     nodeSelector: { krama.dev/pool: sandbox }
+  #     tolerations: [{ key: krama.dev/sandbox, operator: Exists, effect: NoSchedule }]
+  scheduling: {}
+
+# Prometheus metrics at /metrics (M13.6c): the sandbox queue, warm, active and pending sandboxes and the dense tier per
+# organisation, and the time to a sandbox. Off by default. The figures name organisations, so a scraper needs the token.
+metrics:
+  enabled: false
+  # A Secret that holds the bearer token the scraper sends (required when enabled).
+  tokenSecret: { existingSecret: '', key: token }
+
+# The emptyDir behind /home/krama. Small and in memory suits a server whose agents run elsewhere. Agents that run in this
+# pod keep session files and caches here: give them disk, for example `{ sizeLimit: 2Gi }`.
+homeVolume:
+  medium: Memory
+  sizeLimit: 64Mi
+
+resources:
+  requests: { cpu: 250m, memory: 512Mi }
+  limits: { memory: 2Gi }
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}

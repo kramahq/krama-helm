@@ -1,0 +1,17 @@
+Krama is installed as {{ include "krama.fullname" . }} in {{ .Release.Namespace }}.
+
+Reach it from your machine:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "krama.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+{{- if .Values.provisioner.enabled }}
+
+Hosted runs get one {{ .Values.provisioner.mode }} sandbox each, in a namespace per organisation named {{ .Values.provisioner.namespacePrefix }}-<org>-<hash>,
+with runtime class "{{ .Values.provisioner.runtimeClassName }}". Check that the RuntimeClass exists: kubectl get runtimeclass {{ .Values.provisioner.runtimeClassName }}
+Sandboxes dial {{ include "krama.controlUrl" . }}
+{{- end }}
+
+{{- if gt (int (default 1 .Values.replicaCount)) 1 }}
+
+{{ .Values.replicaCount }} replicas share one database. A run is driven by one of them at a time; a replica that goes away
+hands its runs to the others (within {{ .Values.replicas.leaseSeconds }} seconds if it dies, at once if it shuts down cleanly).
+Probes: /healthz (alive) and /readyz (ready).
+{{- end }}

@@ -1,0 +1,237 @@
+{{- $p := .Values.provisioner }}
+{{- $n := int (default 1 .Values.replicaCount) }}
+{{- if gt $n 1 }}
+{{- if not .Values.databaseUrl.existingSecret }}{{ fail "replicaCount above 1 needs a shared Postgres database: set databaseUrl.existingSecret" }}{{ end }}
+{{- if not .Values.identityKey.existingSecret }}{{ fail "replicaCount above 1 needs one identity key for every replica: set identityKey.existingSecret" }}{{ end }}
+{{- if not .Values.persistence.enabled }}{{ fail "replicaCount above 1 needs a data volume every replica can write: enable persistence with accessMode ReadWriteMany, or name an existingClaim" }}{{ end }}
+{{- if and (not .Values.persistence.existingClaim) (ne .Values.persistence.accessMode "ReadWriteMany") }}{{ fail "replicaCount above 1 needs a data volume every replica can write: set persistence.accessMode to ReadWriteMany, or name an existingClaim" }}{{ end }}
+{{- end }}
+{{- if and $p.enabled (not $p.runnerImage) }}{{ fail "provisioner.runnerImage is required (the runner image, pinned)" }}{{ end }}
+{{- if and .Values.metrics.enabled (not .Values.metrics.tokenSecret.existingSecret) }}{{ fail "metrics.enabled needs metrics.tokenSecret.existingSecret: the figures name organisations, so the scraper must present a token" }}{{ end }}
+{{- if and $p.enabled $p.dense.enabled (gt (int $p.dense.pods) 8) }}{{ fail "provisioner.dense.pods is at most 8: the dense tier is a small fixed set of pods" }}{{ end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "krama.fullname" . }}
+  labels: {{- include "krama.labels" . | nindent 4 }}
+spec:
+  replicas: {{ $n }}
+  {{- if gt $n 1 }}
+  # Several replicas: start the new one before stopping an old one, so runs and runner sockets are never all in one place.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  {{- else }}
+  # One replica, and the data volume is ReadWriteOnce: stop the old one before starting the new.
+  strategy:
+    type: Recreate
+  {{- end }}
+  selector:
+    matchLabels: {{- include "krama.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "krama.selectorLabels" . | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      # A Service named krama would inject KRAMA_PORT=tcp://..., which the server reads as its port.
+      enableServiceLinks: false
+      serviceAccountName: {{ include "krama.serviceAccountName" . }}
+      terminationGracePeriodSeconds: {{ .Values.replicas.terminationGracePeriodSeconds }}
+      # The server needs its service account token to talk to the API (the sandboxes never get one).
+      automountServiceAccountToken: true
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: krama
+          image: "{{ .Values.image.repository }}:{{ default .Chart.AppVersion .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          ports:
+            - { name: http, containerPort: 4747 }
+          # Starting includes the database migrations, which can take a while on a first start.
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          # Ready means the database answers and (with several replicas) this one has joined the others; not ready once it
+          # starts shutting down.
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 20
+            failureThreshold: 6
+          lifecycle:
+            # The Service stops sending traffic to a pod a moment after it is marked terminating: keep serving until then.
+            preStop:
+              exec: { command: [sleep, '5'] }
+          env:
+            {{- if gt $n 1 }}
+            - { name: KRAMA_REPLICAS, value: '1' }
+            - name: KRAMA_REPLICA_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - { name: KRAMA_REPLICA_LEASE_SECONDS, value: {{ .Values.replicas.leaseSeconds | quote }} }
+            - { name: KRAMA_REPLICA_HEARTBEAT_SECONDS, value: {{ .Values.replicas.heartbeatSeconds | quote }} }
+            {{- end }}
+            {{- if .Values.publicUrl }}
+            - { name: KRAMA_PUBLIC_URL, value: {{ .Values.publicUrl | quote }} }
+            {{- end }}
+            {{- if .Values.databaseUrl.existingSecret }}
+            - name: KRAMA_DATABASE_URL
+              valueFrom: { secretKeyRef: { name: {{ .Values.databaseUrl.existingSecret }}, key: {{ .Values.databaseUrl.key }} } }
+            {{- end }}
+            {{- if .Values.identityKey.existingSecret }}
+            - name: KRAMA_IDENTITY_KEY
+              valueFrom: { secretKeyRef: { name: {{ .Values.identityKey.existingSecret }}, key: {{ .Values.identityKey.key }} } }
+            {{- end }}
+            {{- if $p.enabled }}
+            - { name: KRAMA_PROVISIONER, value: kubernetes }
+            - { name: KRAMA_RUNNER_IMAGE, value: {{ $p.runnerImage | quote }} }
+            - { name: KRAMA_RUNNER_CONTROL_URL, value: {{ include "krama.controlUrl" . | quote }} }
+            - { name: KRAMA_HOSTED_PACKS, value: {{ $p.hostedPacks | quote }} }
+            - { name: KRAMA_K8S_IN_CLUSTER, value: '1' }
+            - { name: KRAMA_K8S_MODE, value: {{ $p.mode | quote }} }
+            - { name: KRAMA_K8S_RUNTIME_CLASS, value: {{ $p.runtimeClassName | quote }} }
+            - { name: KRAMA_K8S_OWNER, value: {{ printf "%s-%s" .Release.Namespace .Release.Name | trunc 63 | trimSuffix "-" | quote }} }
+            - { name: KRAMA_K8S_NAMESPACE_PREFIX, value: {{ $p.namespacePrefix | quote }} }
+            - { name: KRAMA_K8S_IMAGE_PULL_POLICY, value: {{ $p.runnerImagePullPolicy | quote }} }
+            - { name: KRAMA_K8S_DEFAULT_CONCURRENT_RUNS, value: {{ $p.defaultConcurrentRuns | quote }} }
+            - { name: KRAMA_K8S_WARM_POOL, value: {{ $p.warmPoolSize | quote }} }
+            {{- with $p.tolerations }}
+            - { name: KRAMA_K8S_TOLERATIONS, value: {{ . | quote }} }
+            {{- end }}
+            {{- if $p.priorityClasses.create }}
+            - { name: KRAMA_K8S_PRIORITY_ACTIVE, value: {{ $p.priorityClasses.active.name | quote }} }
+            - { name: KRAMA_K8S_PRIORITY_WARM, value: {{ $p.priorityClasses.warm.name | quote }} }
+            {{- end }}
+            {{- if $p.autoscaling.enabled }}
+            - { name: KRAMA_POOL_AUTOSCALE, value: '1' }
+            - { name: KRAMA_POOL_WINDOW_MIN, value: {{ $p.autoscaling.windowMinutes | quote }} }
+            - { name: KRAMA_POOL_LEAD_MIN, value: {{ $p.autoscaling.leadMinutes | quote }} }
+            - { name: KRAMA_POOL_CAP, value: {{ $p.autoscaling.cap | quote }} }
+            - { name: KRAMA_POOL_SCALE_DOWN_MIN, value: {{ $p.autoscaling.scaleDownMinutes | quote }} }
+            - { name: KRAMA_POOL_INTERVAL_SEC, value: {{ $p.autoscaling.intervalSeconds | quote }} }
+            {{- end }}
+            {{- if $p.autoscaling.protectClaimed }}
+            - { name: KRAMA_K8S_PROTECT_CLAIMED, value: '1' }
+            {{- end }}
+            {{- with $p.classes }}
+            - { name: KRAMA_K8S_CLASSES, value: {{ . | quote }} }
+            {{- end }}
+            {{- with $p.defaultClass }}
+            - { name: KRAMA_K8S_DEFAULT_CLASS, value: {{ . | quote }} }
+            {{- end }}
+            {{- if $p.dense.enabled }}
+            - { name: KRAMA_K8S_DENSE, value: '1' }
+            - { name: KRAMA_K8S_DENSE_RUNS_PER_POD, value: {{ $p.dense.runsPerPod | quote }} }
+            - { name: KRAMA_K8S_DENSE_PODS, value: {{ $p.dense.pods | quote }} }
+            - { name: KRAMA_K8S_DENSE_ORGS, value: {{ $p.dense.orgs | quote }} }
+            {{- with $p.dense.cpus }}
+            - { name: KRAMA_K8S_DENSE_CPUS, value: {{ . | quote }} }
+            {{- end }}
+            {{- with $p.dense.memoryMb }}
+            - { name: KRAMA_K8S_DENSE_MEMORY_MB, value: {{ . | quote }} }
+            {{- end }}
+            {{- end }}
+            {{- with $p.runnerImagePullSecrets }}
+            - { name: KRAMA_K8S_PULL_SECRETS, value: {{ join "," . | quote }} }
+            {{- end }}
+            {{- if $p.nodeSelector }}
+            - name: KRAMA_K8S_NODE_SELECTOR
+              value: {{ include "krama.pairs" $p.nodeSelector | quote }}
+            {{- end }}
+            # The sandboxes' network policy: this server's pods (a policy matches pods, not Services), DNS, and what is named.
+            - { name: KRAMA_K8S_CONTROL_NAMESPACE, value: {{ .Release.Namespace | quote }} }
+            - { name: KRAMA_K8S_CONTROL_LABELS, value: "app.kubernetes.io/name=krama,app.kubernetes.io/instance={{ .Release.Name }}" }
+            {{- with $p.egress.internetPorts }}
+            - { name: KRAMA_K8S_EGRESS_INTERNET_PORTS, value: {{ . | quote }} }
+            {{- end }}
+            {{- with $p.egress.cidrs }}
+            - { name: KRAMA_K8S_EGRESS, value: {{ . | quote }} }
+            {{- end }}
+            {{- with $p.egress.hosts }}
+            - { name: KRAMA_K8S_EGRESS_HOSTS, value: {{ . | quote }} }
+            {{- end }}
+            {{- with $p.egress.dnsCidrs }}
+            - { name: KRAMA_K8S_DNS_CIDRS, value: {{ . | quote }} }
+            {{- end }}
+            {{- if and .Values.rbac.create (eq .Values.rbac.scope "perNamespace") }}
+            - { name: KRAMA_K8S_BIND_CLUSTER_ROLE, value: {{ include "krama.sandboxRole" . | quote }} }
+            - { name: KRAMA_K8S_SERVICE_ACCOUNT, value: "{{ .Release.Namespace }}/{{ include "krama.serviceAccountName" . }}" }
+            {{- end }}
+            {{- with $p.sandbox.cpus }}
+            - { name: KRAMA_SANDBOX_CPUS, value: {{ . | quote }} }
+            {{- end }}
+            {{- with $p.sandbox.memoryMb }}
+            - { name: KRAMA_SANDBOX_MEMORY_MB, value: {{ . | quote }} }
+            {{- end }}
+            {{- with $p.sandbox.pids }}
+            - { name: KRAMA_SANDBOX_PIDS, value: {{ . | quote }} }
+            {{- end }}
+            {{- with $p.sandbox.lifetimeSec }}
+            - { name: KRAMA_SANDBOX_LIFETIME_SEC, value: {{ . | quote }} }
+            {{- end }}
+            {{- end }}
+            {{- if .Values.metrics.enabled }}
+            - { name: KRAMA_METRICS, value: '1' }
+            - name: KRAMA_METRICS_TOKEN
+              valueFrom: { secretKeyRef: { name: {{ .Values.metrics.tokenSecret.existingSecret }}, key: {{ .Values.metrics.tokenSecret.key }} } }
+            {{- end }}
+            {{- range $k, $v := .Values.env }}
+            - { name: {{ $k }}, value: {{ $v | quote }} }
+            {{- end }}
+          {{- with .Values.envFromSecrets }}
+          envFrom:
+            {{- range . }}
+            - secretRef: { name: {{ . }} }
+            {{- end }}
+          {{- end }}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: home, mountPath: /home/krama }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-data" (include "krama.fullname" .)) .Values.persistence.existingClaim }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: home
+          emptyDir: {{- toYaml .Values.homeVolume | nindent 12 }}
+        - { name: tmp, emptyDir: { sizeLimit: 512Mi } }
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.affinity }}
+      affinity: {{- toYaml .Values.affinity | nindent 8 }}
+      {{- else if and (gt $n 1) .Values.spreadReplicas }}
+      # Replicas on different nodes where there is room, so one node going away does not take them all.
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels: {{- include "krama.selectorLabels" . | nindent 20 }}
+      {{- end }}
