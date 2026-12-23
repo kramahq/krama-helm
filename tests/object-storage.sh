@@ -58,7 +58,7 @@ helm install krama charts/krama -n $ns -f examples/krama-seaweedfs.yaml --set pr
   --set "image.repository=${SERVER_IMAGE%:*}" --set "image.tag=${SERVER_IMAGE##*:}" --set image.pullPolicy=Never \
   --set networkPolicy.enabled=true --wait --timeout 6m
 [[ -z $(kubectl -n $ns get pvc -l app.kubernetes.io/instance=krama -o name) ]] || die 'there is a volume claim'
-kubectl -n $ns logs deploy/krama -c krama | grep 'Files: s3://krama' || die 'the server does not say that it uses the bucket'
+kubectl -n $ns logs deploy/krama -c krama | grep 'Files: s3://.*/krama/' || die 'the server does not say that it uses the bucket'
 
 # One address for each pod, so a request goes to the server the test means.
 connect() {
