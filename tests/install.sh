@@ -133,6 +133,11 @@ kubectl get clusterrole,priorityclass,validatingadmissionpolicy -l app.kubernete
 
 step 'the admission policy of the second release'
 as=system:serviceaccount:two:krama
+# The API server takes a few seconds to enforce a new policy. A dry run is judged by it and makes nothing.
+for _ in $(seq 30); do
+  kubectl create namespace krama-system-2 --as="$as" --dry-run=server >/dev/null 2>&1 || break
+  sleep 1
+done
 kubectl create namespace krama-system-2 --as="$as" 2>"$work/err" && die 'the server may make any namespace'
 grep -q 'may create only namespaces named second-' "$work/err" || { cat "$work/err"; die 'refused for another reason'; }
 kubectl create --as="$as" -f - <<'EOF'

@@ -312,8 +312,9 @@ kubectl -n krama-system create secret generic krama-token --from-literal=token="
 
 A run is driven by one replica at a time, and a runner may connect to any of them. A replica that dies is replaced for its
 runs after about `replicas.leaseSeconds`. The chart adds a PodDisruptionBudget, spreads the pods over nodes and rolls updates
-with none unavailable. An operation a client polls belongs to the replica that took it: set `service.sessionAffinity: ClientIP`
-if you do that. More in [Several replicas](https://docs.krama.allsrc.dev/docs/admin/replicas).
+with none unavailable. With server 0.1.0 an operation a client polls belongs to the replica that took it: set
+`service.sessionAffinity: ClientIP` if you do that. Later versions answer for it from any replica, and with several replicas
+they do not start a new installation without `accessToken`. More in [Several replicas](https://docs.krama.allsrc.dev/docs/admin/replicas).
 
 To go from one replica to several, move to Postgres first. Krama does not move data out of the embedded database, so decide
 before you have data you want to keep. If the first server wrote an identity key to `/data/identity.key`, put that same key in
@@ -726,7 +727,9 @@ anchors.
 
 ## What has not been tested
 
-- Object storage with a Krama server, since no release supports it. The SeaweedFS commands above are tested on their own.
+- Object storage with a released server, since none supports it yet. Krama's own CI installs the chart with an unreleased one
+  (`tests/object-storage.sh`): two replicas on Postgres and SeaweedFS without a volume. Azure and other S3 stores are not tested
+  with the chart.
 - Any cloud: load balancers, workload identity, ReadWriteMany storage. OpenShift.
 - The Ingress and the HTTPRoute with a real controller. They are only checked against their schemas, and so is the
   ServiceMonitor.
