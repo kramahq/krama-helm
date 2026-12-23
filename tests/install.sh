@@ -117,8 +117,9 @@ kubectl -n krama-test get poddisruptionbudget krama
 step 'two releases of one name on one cluster'
 # No runner image or gVisor here: the objects are what is tested, so the pods are not waited for.
 sandboxes=(--set "image.tag=$SERVER_TAG" --set provisioner.runnerImage=example.invalid/runner:0)
+kubectl create namespace two
 helm install krama charts/krama -n one --create-namespace "${sandboxes[@]}"
-if helm install krama charts/krama -n two --create-namespace "${sandboxes[@]}" 2>"$work/err"; then
+if helm install krama charts/krama -n two "${sandboxes[@]}" 2>"$work/err"; then
   die 'a second release took over the first one'
 fi
 grep -q 'invalid ownership metadata' "$work/err" || { cat "$work/err"; die 'refused for another reason'; }
