@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 BASE=chart-0.1.2
-SERVER_TAG=${SERVER_TAG:-sha-bbd0cb167a433840a2c270e6921d3b66da192785}
+SERVER_TAG=${SERVER_TAG:-sha-1336b2bd56d481dacd760efb8ae6f6b6fcb4501b}
 context=$(kubectl config current-context)
 [[ $context == kind-* ]] || { echo "refusing to run against '$context': only a kind cluster" >&2; exit 1; }
 
