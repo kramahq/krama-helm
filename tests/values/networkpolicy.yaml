@@ -1,0 +1,17 @@
+# expect: objs['NetworkPolicy/krama']['spec']['policyTypes'] == ['Ingress', 'Egress']
+# expect: len(objs['NetworkPolicy/krama']['spec']['egress']) == 6
+# expect: objs['NetworkPolicy/krama']['spec']['egress'][1] == {'ports': [{'port': 5432, 'protocol': 'TCP'}], 'to': [{'ipBlock': {'cidr': '10.1.2.3/32'}}]}
+# expect: objs['NetworkPolicy/krama']['spec']['egress'][2] == {'ports': [{'port': 443, 'protocol': 'TCP'}, {'port': 6443, 'protocol': 'TCP'}]}
+# expect: objs['NetworkPolicy/krama']['spec']['egress'][3]['ports'] == [{'port': 8333, 'protocol': 'TCP'}]
+# expect: '169.254.0.0/16' in objs['NetworkPolicy/krama']['spec']['egress'][4]['to'][0]['ipBlock']['except']
+# expect: len(objs['NetworkPolicy/krama']['spec']['ingress'][0]['from']) == 2
+provisioner:
+  runnerImage: ghcr.io/kramahq/runner:example
+databaseUrl: { existingSecret: krama-postgres }
+objectStore: { type: s3, s3: { bucket: krama, endpoint: 'http://seaweedfs.storage.svc:8333' } }
+networkPolicy:
+  enabled: true
+  ingress: { from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress } } }] }
+  egress:
+    postgres: { to: [{ ipBlock: { cidr: 10.1.2.3/32 } }] }
+    extra: [{ to: [{ ipBlock: { cidr: 10.9.0.0/16 } }], ports: [{ port: 22, protocol: TCP }] }]

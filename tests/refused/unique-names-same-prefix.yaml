@@ -1,0 +1,4 @@
+# error: set provisioner.namespacePrefix
+provisioner:
+  runnerImage: ghcr.io/kramahq/runner:example
+clusterScope: { uniqueNames: true }

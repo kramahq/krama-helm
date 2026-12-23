@@ -1,0 +1,4 @@
+# error: needs objectStore.azure.container
+provisioner:
+  enabled: false
+objectStore: { type: azure }

@@ -1,0 +1,6 @@
+# expect: len(objs['NetworkPolicy/krama']['spec']['egress']) == 2
+# expect: 'from' not in objs['NetworkPolicy/krama']['spec']['ingress'][0]
+provisioner:
+  enabled: false
+objectStore: { type: s3, s3: { bucket: krama } }
+networkPolicy: { enabled: true }

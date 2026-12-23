@@ -1,0 +1,4 @@
+# expect: objs['PersistentVolumeClaim/krama-data']['metadata']['annotations'] == {'example.com/backup': 'daily'}
+provisioner:
+  enabled: false
+persistence: { keepOnUninstall: false, annotations: { example.com/backup: daily } }

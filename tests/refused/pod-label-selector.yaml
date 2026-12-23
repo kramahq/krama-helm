@@ -1,0 +1,4 @@
+# error: podLabels may not set
+provisioner:
+  enabled: false
+podLabels: { app.kubernetes.io/name: other }

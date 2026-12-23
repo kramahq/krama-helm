@@ -1,0 +1,12 @@
+# expect: env['KRAMA_AZURE_ACCOUNT_URL']['value'] == 'https://example.blob.core.windows.net'
+# expect: 'KRAMA_AZURE_CONNECTION_STRING' not in env
+provisioner:
+  enabled: false
+replicaCount: 3
+databaseUrl: { existingSecret: krama-postgres }
+identityKey: { existingSecret: krama-identity-key }
+accessToken: { existingSecret: krama-token }
+persistence: { enabled: false }
+objectStore: { type: azure, azure: { container: krama, accountUrl: https://example.blob.core.windows.net } }
+serviceAccount: { annotations: { azure.workload.identity/client-id: 00000000-0000-0000-0000-000000000000 } }
+podLabels: { azure.workload.identity/use: 'true' }

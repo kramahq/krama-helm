@@ -1,0 +1,4 @@
+# error: needs objectStore.s3.bucket
+provisioner:
+  enabled: false
+objectStore: { type: s3 }

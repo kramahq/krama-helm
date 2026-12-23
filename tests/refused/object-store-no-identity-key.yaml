@@ -1,0 +1,6 @@
+# error: needs identityKey.existingSecret
+provisioner:
+  enabled: false
+objectStore: { type: s3, s3: { bucket: krama } }
+persistence: { enabled: false }
+databaseUrl: { existingSecret: a }

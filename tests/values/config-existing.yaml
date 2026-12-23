@@ -1,0 +1,11 @@
+# expect: volumes['identity']['secret']['secretName'] == 'my-identity'
+# expect: volumes['policy']['configMap']['name'] == 'my-policy'
+# expect: env['KRAMA_IDENTITY_FILE']['value'] == '/etc/krama/identity/sso.json'
+# expect: env['KRAMA_POLICY']['value'] == '/etc/krama/policy/policy.json'
+# expect: not any(k.startswith(('Secret/', 'ConfigMap/')) for k in objs)
+# expect: 'annotations' not in meta
+provisioner:
+  enabled: false
+config:
+  identity: { existingSecret: my-identity, key: sso.json }
+  policy: { existingConfigMap: my-policy }

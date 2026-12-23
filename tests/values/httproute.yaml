@@ -1,0 +1,11 @@
+# expect: objs['HTTPRoute/krama']['spec']['rules'][0]['backendRefs'] == [{'name': 'krama', 'port': 8080}]
+# expect: objs['HTTPRoute/krama']['spec']['rules'][0]['timeouts']['request'] == '0s'
+provisioner:
+  enabled: false
+publicUrl: https://krama.example.com
+service: { port: 8080 }
+httpRoute:
+  enabled: true
+  parentRefs: [{ name: shared, namespace: gateways, sectionName: https }]
+  hostnames: [krama.example.com]
+  timeouts: { request: 0s, backendRequest: 0s }

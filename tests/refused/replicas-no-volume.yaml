@@ -1,0 +1,7 @@
+# error: needs a data volume every replica can write
+provisioner:
+  enabled: false
+replicaCount: 3
+databaseUrl: { existingSecret: krama-postgres }
+identityKey: { existingSecret: krama-identity-key }
+persistence: { enabled: false }

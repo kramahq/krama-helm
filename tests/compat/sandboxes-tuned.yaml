@@ -1,0 +1,24 @@
+# Numbers where the defaults are text, and most switches turned.
+fullnameOverride: control
+service: { sessionAffinity: ClientIP, port: 80 }
+serviceAccount: { create: false, name: mine }
+databaseUrl: { existingSecret: krama-postgres, key: uri }
+provisioner:
+  runnerImage: ghcr.io/kramahq/runner:example
+  mode: agent-sandbox
+  runnerImagePullSecrets: [pull]
+  runtimeClassName: kata
+  hostedPacks: a,b
+  namespacePrefix: acme
+  warmPoolSize: 2
+  nodeSelector: { krama.dev/pool: sandbox }
+  tolerations: krama.dev/sandbox=true:NoSchedule
+  priorityClasses: { active: { name: acme-active, value: 500 }, warm: { name: acme-warm } }
+  autoscaling: { leadMinutes: 0.5, cap: 4 }
+  classes: small:1:1024,big:4:8192
+  defaultClass: small
+  dense: { enabled: true, pods: 2, orgs: org_a, cpus: 4, memoryMb: 8192 }
+  egress: { internetPorts: 443, cidrs: 203.0.113.0/24@443+22, hosts: api.example.com@443, dnsCidrs: 169.254.20.10/32 }
+  sandbox: { cpus: 1.5, memoryMb: 2048, pids: 512, lifetimeSec: 3600 }
+runtimeClass: { create: true, name: kata, handler: kata, scheduling: { nodeSelector: { krama.dev/pool: sandbox } } }
+metrics: { enabled: true, tokenSecret: { existingSecret: krama-metrics } }

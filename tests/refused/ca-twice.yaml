@@ -1,0 +1,4 @@
+# error: customCA: set only one
+provisioner:
+  enabled: false
+customCA: { existingSecret: a, existingConfigMap: b }

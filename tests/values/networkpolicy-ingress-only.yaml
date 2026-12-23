@@ -1,0 +1,4 @@
+# expect: objs['NetworkPolicy/krama']['spec']['policyTypes'] == ['Ingress'] and 'egress' not in objs['NetworkPolicy/krama']['spec']
+provisioner:
+  enabled: false
+networkPolicy: { enabled: true, egress: { enabled: false } }

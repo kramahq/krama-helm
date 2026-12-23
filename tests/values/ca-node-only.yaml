@@ -1,0 +1,5 @@
+# expect: 'initContainers' not in pod and 'GIT_SSL_CAINFO' not in env and 'NODE_EXTRA_CA_CERTS' in env
+# expect: volumes['custom-ca']['secret']['secretName'] == 'corporate-ca'
+provisioner:
+  enabled: false
+customCA: { existingSecret: corporate-ca, git: false }

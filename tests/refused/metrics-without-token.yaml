@@ -1,0 +1,4 @@
+# error: metrics.enabled needs metrics.tokenSecret.existingSecret
+provisioner:
+  enabled: false
+metrics: { enabled: true }

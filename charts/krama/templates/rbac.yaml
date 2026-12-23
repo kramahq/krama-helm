@@ -1,5 +1,16 @@
 {{- if and .Values.provisioner.enabled .Values.rbac.create }}
 {{- $sandboxes := eq .Values.provisioner.mode "agent-sandbox" }}
+{{- if .Values.clusterScope.uniqueNames }}
+{{- if eq .Values.provisioner.namespacePrefix "krama" }}{{ fail "clusterScope.uniqueNames is for a second release on one cluster, and an organisation's namespace is named from provisioner.namespacePrefix and the organisation alone: set provisioner.namespacePrefix to one no other release uses (not the default, krama)" }}{{ end }}
+{{- /* The RoleBindings in organisation namespaces name the old ClusterRole and cannot be changed to name another. */}}
+{{- $old := lookup "rbac.authorization.k8s.io/v1" "ClusterRole" "" (printf "%s-sandbox-manager" (include "krama.fullname" .)) }}
+{{- if $old }}
+{{- $a := default (dict) $old.metadata.annotations }}
+{{- if and (eq (default "" (index $a "meta.helm.sh/release-name")) .Release.Name) (eq (default "" (index $a "meta.helm.sh/release-namespace")) .Release.Namespace) }}
+{{- fail "clusterScope.uniqueNames cannot be turned on for a release that is already installed: the RoleBindings in its organisation namespaces name the old ClusterRole. Leave it off here and turn it on in the other release" }}
+{{- end }}
+{{- end }}
+{{- end }}
 # What the server may do, and nothing else (least privilege; see deploy/kubernetes/RUNBOOK.md, "RBAC").
 #
 # 1. <fullname>-provisioner (cluster-wide): create and read namespaces (never change or delete one), create a RoleBinding in
@@ -10,7 +21,7 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ include "krama.fullname" . }}-provisioner
+  name: {{ include "krama.clusterName" . }}-provisioner
   labels: {{- include "krama.labels" . | nindent 4 }}
 rules:
   - apiGroups: ['']
@@ -71,12 +82,12 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: {{ include "krama.fullname" . }}-provisioner
+  name: {{ include "krama.clusterName" . }}-provisioner
   labels: {{- include "krama.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: {{ include "krama.fullname" . }}-provisioner
+  name: {{ include "krama.clusterName" . }}-provisioner
 subjects:
   - kind: ServiceAccount
     name: {{ include "krama.serviceAccountName" . }}
@@ -86,7 +97,7 @@ subjects:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: {{ include "krama.fullname" . }}-sandbox-manager
+  name: {{ include "krama.sandboxRole" . }}
   labels: {{- include "krama.labels" . | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io

@@ -1,0 +1,4 @@
+# error: type
+provisioner:
+  enabled: false
+objectStore: { type: gcs }

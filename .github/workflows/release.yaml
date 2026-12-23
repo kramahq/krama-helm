@@ -1,0 +1,71 @@
+name: Release the chart
+
+# Only a tag chart-<version> publishes, and only when it names the version in Chart.yaml.
+on:
+  push:
+    tags: ['chart-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yaml
+    permissions:
+      contents: read
+
+  publish:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write # push the chart
+      id-token: write # cosign's keyless signature
+    env:
+      REGISTRY: ghcr.io
+      REPOSITORY: ghcr.io/${{ github.repository_owner }}/charts
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.7
+      - name: The tag names the chart's version
+        run: |
+          version=$(helm show chart charts/krama | sed -n 's/^version: //p')
+          if [ "$GITHUB_REF_NAME" != "chart-$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME, but Chart.yaml says $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Log in
+        run: |
+          echo "$GITHUB_TOKEN" | helm registry login "$REGISTRY" --username "$GITHUB_ACTOR" --password-stdin
+          echo "$GITHUB_TOKEN" | cosign login "$REGISTRY" --username "$GITHUB_ACTOR" --password-stdin
+      - name: This version is not published yet
+        run: |
+          if helm show chart "oci://$REPOSITORY/krama" --version "$VERSION" >/dev/null 2>&1; then
+            echo "::error::$REPOSITORY/krama:$VERSION exists: a published version is not replaced"
+            exit 1
+          fi
+      - name: Package, push and sign
+        run: |
+          helm package charts/krama --destination dist
+          helm push "dist/krama-$VERSION.tgz" "oci://$REPOSITORY" 2>&1 | tee push.log
+          digest=$(sed -n 's/^Digest: *\(sha256:[0-9a-f]\{64\}\).*/\1/p' push.log)
+          test -n "$digest"
+          cosign sign --yes "$REPOSITORY/krama@$digest"
+          {
+            echo "### krama $VERSION"
+            echo "\`oci://$REPOSITORY/krama\`, digest \`$digest\`, signed."
+          } >> "$GITHUB_STEP_SUMMARY"

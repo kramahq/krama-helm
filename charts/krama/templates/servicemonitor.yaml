@@ -1,0 +1,29 @@
+{{- $m := .Values.metrics.serviceMonitor }}
+{{- if $m.enabled }}
+{{- if not .Values.metrics.enabled }}{{ fail "metrics.serviceMonitor.enabled needs metrics.enabled: the server has no /metrics otherwise" }}{{ end }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "krama.fullname" . }}
+  labels: {{- include "krama.labels" . | nindent 4 }}
+    {{- with $m.labels }}{{ toYaml . | nindent 4 }}{{ end }}
+spec:
+  selector:
+    matchLabels: {{- include "krama.selectorLabels" . | nindent 6 }}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ $m.interval }}
+      {{- with $m.scrapeTimeout }}
+      scrapeTimeout: {{ . }}
+      {{- end }}
+      authorization:
+        type: Bearer
+        credentials: { name: {{ .Values.metrics.tokenSecret.existingSecret }}, key: {{ .Values.metrics.tokenSecret.key }} }
+      {{- with $m.relabelings }}
+      relabelings: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $m.metricRelabelings }}
+      metricRelabelings: {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

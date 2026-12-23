@@ -1,0 +1,26 @@
+# expect: env['KRAMA_IDENTITY_FILE']['value'] == '/etc/krama/identity/identity.json'
+# expect: env['KRAMA_POLICY']['value'] == '/etc/krama/policy/policy.json'
+# expect: volumes['identity']['secret']['secretName'] == 'krama-identity'
+# expect: volumes['policy']['configMap']['name'] == 'krama-policy'
+# expect: json.loads(objs['Secret/krama-identity']['stringData']['identity.json'])['connections'][0]['clientSecretEnv'] == 'OIDC_SECRET'
+# expect: json.loads(objs['ConfigMap/krama-policy']['data']['policy.json'])['platformAdmins'] == ['admin@example.com']
+# expect: {'checksum/identity', 'checksum/policy', 'example.com/a'} == set(meta['annotations'])
+provisioner:
+  enabled: false
+podAnnotations: { example.com/a: b }
+envFromSecrets: [krama-oidc]
+config:
+  identity:
+    inline:
+      connections:
+        - id: idp_main
+          orgId: org_local
+          name: Example
+          issuer: https://id.example.com
+          clientId: krama
+          clientAuth: client_secret_basic
+          clientSecretEnv: OIDC_SECRET
+          allowedDomains: [example.com]
+      session: { maxAgeMinutes: 720 }
+  policy:
+    inline: { platformAdmins: [admin@example.com], defaultMaxLoops: 3 }

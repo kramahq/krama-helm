@@ -1,0 +1,22 @@
+{{- if .Values.config.identity.inline }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "krama.configName" (dict "ctx" $ "what" "identity") }}
+  labels: {{- include "krama.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  identity.json: |
+    {{- include "krama.configJson" (dict "ctx" $ "what" "identity") | nindent 4 }}
+{{- end }}
+{{- if .Values.config.policy.inline }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "krama.configName" (dict "ctx" $ "what" "policy") }}
+  labels: {{- include "krama.labels" . | nindent 4 }}
+data:
+  policy.json: |
+    {{- include "krama.configJson" (dict "ctx" $ "what" "policy") | nindent 4 }}
+{{- end }}

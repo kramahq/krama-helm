@@ -1,14 +1,43 @@
 {{- $p := .Values.provisioner }}
 {{- $n := int (default 1 .Values.replicaCount) }}
+{{- $store := .Values.objectStore.type }}
+{{- $s3 := .Values.objectStore.s3 }}
+{{- $azure := .Values.objectStore.azure }}
 {{- if gt $n 1 }}
 {{- if not .Values.databaseUrl.existingSecret }}{{ fail "replicaCount above 1 needs a shared Postgres database: set databaseUrl.existingSecret" }}{{ end }}
 {{- if not .Values.identityKey.existingSecret }}{{ fail "replicaCount above 1 needs one identity key for every replica: set identityKey.existingSecret" }}{{ end }}
-{{- if not .Values.persistence.enabled }}{{ fail "replicaCount above 1 needs a data volume every replica can write: enable persistence with accessMode ReadWriteMany, or name an existingClaim" }}{{ end }}
-{{- if and (not .Values.persistence.existingClaim) (ne .Values.persistence.accessMode "ReadWriteMany") }}{{ fail "replicaCount above 1 needs a data volume every replica can write: set persistence.accessMode to ReadWriteMany, or name an existingClaim" }}{{ end }}
+{{- if not .Values.persistence.enabled }}
+{{- if not $store }}{{ fail "replicaCount above 1 needs a data volume every replica can write: enable persistence with accessMode ReadWriteMany, or name an existingClaim (or keep files in object storage: objectStore.type)" }}{{ end }}
+{{- else if and (not .Values.persistence.existingClaim) (ne .Values.persistence.accessMode "ReadWriteMany") }}
+{{- if $store }}{{ fail "one ReadWriteOnce claim cannot be shared by several replicas, and with objectStore.type set they need no shared volume: set persistence.enabled to false, which gives each pod its own /data" }}{{ end }}
+{{- fail "replicaCount above 1 needs a data volume every replica can write: set persistence.accessMode to ReadWriteMany, or name an existingClaim" }}
+{{- end }}
 {{- end }}
 {{- if and $p.enabled (not $p.runnerImage) }}{{ fail "provisioner.runnerImage is required (the runner image, pinned)" }}{{ end }}
 {{- if and .Values.metrics.enabled (not .Values.metrics.tokenSecret.existingSecret) }}{{ fail "metrics.enabled needs metrics.tokenSecret.existingSecret: the figures name organisations, so the scraper must present a token" }}{{ end }}
 {{- if and $p.enabled $p.dense.enabled (gt (int $p.dense.pods) 8) }}{{ fail "provisioner.dense.pods is at most 8: the dense tier is a small fixed set of pods" }}{{ end }}
+{{- if and $store (not .Values.persistence.enabled) }}
+{{- /* These are not files of an organisation: without a Secret, each pod would make its own under /data and lose it. */}}
+{{- if not .Values.databaseUrl.existingSecret }}{{ fail "objectStore.type with persistence.enabled=false needs databaseUrl.existingSecret: the embedded database is on /data and would be lost with the pod" }}{{ end }}
+{{- if not .Values.identityKey.existingSecret }}{{ fail "objectStore.type with persistence.enabled=false needs identityKey.existingSecret: the key file is on /data and would be lost with the pod" }}{{ end }}
+{{- if not .Values.accessToken.existingSecret }}{{ fail "objectStore.type with persistence.enabled=false needs accessToken.existingSecret: the token file is on /data, so every pod would make a token of its own" }}{{ end }}
+{{- end }}
+{{- if and (eq $store "s3") (not $s3.bucket) }}{{ fail "objectStore.type s3 needs objectStore.s3.bucket" }}{{ end }}
+{{- if eq $store "azure" }}
+{{- if not $azure.container }}{{ fail "objectStore.type azure needs objectStore.azure.container" }}{{ end }}
+{{- if not (or $azure.accountUrl $azure.connectionString.existingSecret) }}{{ fail "objectStore.type azure needs objectStore.azure.accountUrl (workload identity) or objectStore.azure.connectionString.existingSecret" }}{{ end }}
+{{- end }}
+{{- $identity := include "krama.configKind" (dict "ctx" $ "what" "identity") }}
+{{- $policy := include "krama.configKind" (dict "ctx" $ "what" "policy") }}
+{{- $ca := .Values.customCA }}
+{{- if and $ca.existingSecret $ca.existingConfigMap }}{{ fail "customCA: set only one of existingSecret and existingConfigMap" }}{{ end }}
+{{- $hasCA := or $ca.existingSecret $ca.existingConfigMap }}
+{{- range $k := list "app.kubernetes.io/name" "app.kubernetes.io/instance" }}
+{{- if hasKey $.Values.podLabels $k }}{{ fail (printf "podLabels may not set %s: the Deployment and the Service select the pods by it" $k) }}{{ end }}
+{{- end }}
+{{- $annotations := deepCopy .Values.podAnnotations }}
+{{- if .Values.config.identity.inline }}{{ $_ := set $annotations "checksum/identity" (include "krama.configJson" (dict "ctx" $ "what" "identity") | sha256sum) }}{{ end }}
+{{- if .Values.config.policy.inline }}{{ $_ := set $annotations "checksum/policy" (include "krama.configJson" (dict "ctx" $ "what" "policy") | sha256sum) }}{{ end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -31,7 +60,8 @@ spec:
   template:
     metadata:
       labels: {{- include "krama.selectorLabels" . | nindent 8 }}
-      {{- with .Values.podAnnotations }}
+        {{- with .Values.podLabels }}{{ toYaml . | nindent 8 }}{{ end }}
+      {{- with $annotations }}
       annotations: {{- toYaml . | nindent 8 }}
       {{- end }}
     spec:
@@ -44,20 +74,33 @@ spec:
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 10001
-        runAsGroup: 10001
-        fsGroup: 10001
-        seccompProfile: { type: RuntimeDefault }
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext: {{- include "krama.compact" .Values.podSecurityContext | nindent 8 }}
+      {{- if or (and $hasCA $ca.git) .Values.initContainers }}
+      initContainers:
+        {{- if and $hasCA $ca.git }}
+        # git reads one bundle, in place of the system's: so join the image's certificates and the private ones.
+        - name: ca-bundle
+          image: "{{ .Values.image.repository }}:{{ default .Chart.AppVersion .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [sh, -ec, 'cat /etc/ssl/certs/ca-certificates.crt "$1" > /etc/krama/ca-bundle/ca.crt', ca-bundle, {{ printf "/etc/krama/ca/%s" $ca.key | quote }}]
+          securityContext: {{- include "krama.compact" .Values.securityContext | nindent 12 }}
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+          volumeMounts:
+            - { name: custom-ca, mountPath: /etc/krama/ca, readOnly: true }
+            - { name: ca-bundle, mountPath: /etc/krama/ca-bundle }
+        {{- end }}
+        {{- with .Values.initContainers }}{{ toYaml . | nindent 8 }}{{ end }}
+      {{- end }}
       containers:
         - name: krama
           image: "{{ .Values.image.repository }}:{{ default .Chart.AppVersion .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities: { drop: [ALL] }
+          securityContext: {{- include "krama.compact" .Values.securityContext | nindent 12 }}
           ports:
             - { name: http, containerPort: 4747 }
           # Starting includes the database migrations, which can take a while on a first start.
@@ -98,6 +141,56 @@ spec:
             - name: KRAMA_IDENTITY_KEY
               valueFrom: { secretKeyRef: { name: {{ .Values.identityKey.existingSecret }}, key: {{ .Values.identityKey.key }} } }
             {{- end }}
+            {{- if .Values.accessToken.existingSecret }}
+            - name: KRAMA_TOKEN
+              valueFrom: { secretKeyRef: { name: {{ .Values.accessToken.existingSecret }}, key: {{ .Values.accessToken.key }} } }
+            {{- end }}
+            {{- if $identity }}
+            - { name: KRAMA_IDENTITY_FILE, value: {{ printf "/etc/krama/identity/%s" (include "krama.configKey" (dict "ctx" $ "what" "identity")) | quote }} }
+            {{- end }}
+            {{- if $policy }}
+            - { name: KRAMA_POLICY, value: {{ printf "/etc/krama/policy/%s" (include "krama.configKey" (dict "ctx" $ "what" "policy")) | quote }} }
+            {{- end }}
+            {{- if $hasCA }}
+            # Added to the certificates Node.js trusts, not in place of them.
+            - { name: NODE_EXTRA_CA_CERTS, value: {{ printf "/etc/krama/ca/%s" $ca.key | quote }} }
+            {{- if $ca.git }}
+            - { name: GIT_SSL_CAINFO, value: /etc/krama/ca-bundle/ca.crt }
+            {{- end }}
+            {{- end }}
+            {{- if $store }}
+            - { name: KRAMA_OBJECT_STORE, value: {{ $store | quote }} }
+            {{- with .Values.objectStore.prefix }}
+            - { name: KRAMA_OBJECT_STORE_PREFIX, value: {{ . | quote }} }
+            {{- end }}
+            {{- end }}
+            {{- if eq $store "s3" }}
+            - { name: KRAMA_S3_BUCKET, value: {{ $s3.bucket | quote }} }
+            {{- with $s3.region }}
+            - { name: KRAMA_S3_REGION, value: {{ . | quote }} }
+            {{- end }}
+            {{- with $s3.endpoint }}
+            - { name: KRAMA_S3_ENDPOINT, value: {{ . | quote }} }
+            {{- end }}
+            {{- if $s3.forcePathStyle }}
+            - { name: KRAMA_S3_FORCE_PATH_STYLE, value: '1' }
+            {{- end }}
+            {{- with $s3.credentials.existingSecret }}
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom: { secretKeyRef: { name: {{ . }}, key: {{ $s3.credentials.accessKeyIdKey }} } }
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom: { secretKeyRef: { name: {{ . }}, key: {{ $s3.credentials.secretAccessKeyKey }} } }
+            {{- end }}
+            {{- else if eq $store "azure" }}
+            {{- with $azure.accountUrl }}
+            - { name: KRAMA_AZURE_ACCOUNT_URL, value: {{ . | quote }} }
+            {{- end }}
+            - { name: KRAMA_AZURE_CONTAINER, value: {{ $azure.container | quote }} }
+            {{- with $azure.connectionString.existingSecret }}
+            - name: KRAMA_AZURE_CONNECTION_STRING
+              valueFrom: { secretKeyRef: { name: {{ . }}, key: {{ $azure.connectionString.key }} } }
+            {{- end }}
+            {{- end }}
             {{- if $p.enabled }}
             - { name: KRAMA_PROVISIONER, value: kubernetes }
             - { name: KRAMA_RUNNER_IMAGE, value: {{ $p.runnerImage | quote }} }
@@ -115,8 +208,8 @@ spec:
             - { name: KRAMA_K8S_TOLERATIONS, value: {{ . | quote }} }
             {{- end }}
             {{- if $p.priorityClasses.create }}
-            - { name: KRAMA_K8S_PRIORITY_ACTIVE, value: {{ $p.priorityClasses.active.name | quote }} }
-            - { name: KRAMA_K8S_PRIORITY_WARM, value: {{ $p.priorityClasses.warm.name | quote }} }
+            - { name: KRAMA_K8S_PRIORITY_ACTIVE, value: {{ include "krama.priorityClassName" (dict "ctx" $ "name" $p.priorityClasses.active.name) | quote }} }
+            - { name: KRAMA_K8S_PRIORITY_WARM, value: {{ include "krama.priorityClassName" (dict "ctx" $ "name" $p.priorityClasses.warm.name) | quote }} }
             {{- end }}
             {{- if $p.autoscaling.enabled }}
             - { name: KRAMA_POOL_AUTOSCALE, value: '1' }
@@ -194,33 +287,93 @@ spec:
             {{- range $k, $v := .Values.env }}
             - { name: {{ $k }}, value: {{ $v | quote }} }
             {{- end }}
-          {{- with .Values.envFromSecrets }}
+            {{- with .Values.extraEnv }}{{ toYaml . | nindent 12 }}{{ end }}
+          {{- if or .Values.envFromSecrets .Values.extraEnvFrom }}
           envFrom:
-            {{- range . }}
+            {{- range .Values.envFromSecrets }}
             - secretRef: { name: {{ . }} }
             {{- end }}
+            {{- with .Values.extraEnvFrom }}{{ toYaml . | nindent 12 }}{{ end }}
           {{- end }}
           resources: {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
             - { name: data, mountPath: /data }
             - { name: home, mountPath: /home/krama }
             - { name: tmp, mountPath: /tmp }
+            {{- if $identity }}
+            - { name: identity, mountPath: /etc/krama/identity, readOnly: true }
+            {{- end }}
+            {{- if $policy }}
+            - { name: policy, mountPath: /etc/krama/policy, readOnly: true }
+            {{- end }}
+            {{- if $hasCA }}
+            - { name: custom-ca, mountPath: /etc/krama/ca, readOnly: true }
+            {{- if $ca.git }}
+            - { name: ca-bundle, mountPath: /etc/krama/ca-bundle, readOnly: true }
+            {{- end }}
+            {{- end }}
+            {{- with .Values.extraVolumeMounts }}{{ toYaml . | nindent 12 }}{{ end }}
       volumes:
         - name: data
           {{- if .Values.persistence.enabled }}
           persistentVolumeClaim:
             claimName: {{ default (printf "%s-data" (include "krama.fullname" .)) .Values.persistence.existingClaim }}
+          {{- else if .Values.persistence.perPod.enabled }}
+          # A claim made with the pod and deleted with it.
+          ephemeral:
+            volumeClaimTemplate:
+              metadata:
+                labels: {{- include "krama.selectorLabels" . | nindent 18 }}
+              spec:
+                accessModes: [ReadWriteOnce]
+                {{- with .Values.persistence.perPod.storageClass }}
+                storageClassName: {{ . | quote }}
+                {{- end }}
+                resources:
+                  requests:
+                    storage: {{ .Values.persistence.perPod.size }}
           {{- else }}
-          emptyDir: {}
+          emptyDir: {{- toYaml .Values.persistence.emptyDir | nindent 12 }}
           {{- end }}
         - name: home
           emptyDir: {{- toYaml .Values.homeVolume | nindent 12 }}
         - { name: tmp, emptyDir: { sizeLimit: 512Mi } }
+        {{- range $what, $kind := dict "identity" $identity "policy" $policy }}
+        {{- if $kind }}
+        {{- $name := include "krama.configName" (dict "ctx" $ "what" $what) }}
+        - name: {{ $what }}
+          {{- if eq $kind "secret" }}
+          secret: { secretName: {{ $name }} }
+          {{- else }}
+          configMap: { name: {{ $name }} }
+          {{- end }}
+        {{- end }}
+        {{- end }}
+        {{- if $hasCA }}
+        - name: custom-ca
+          {{- if $ca.existingSecret }}
+          secret: { secretName: {{ $ca.existingSecret }} }
+          {{- else }}
+          configMap: { name: {{ $ca.existingConfigMap }} }
+          {{- end }}
+        {{- if $ca.git }}
+        - { name: ca-bundle, emptyDir: { sizeLimit: 8Mi } }
+        {{- end }}
+        {{- end }}
+        {{- with .Values.extraVolumes }}{{ toYaml . | nindent 8 }}{{ end }}
       {{- with .Values.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
       {{- end }}
       {{- with .Values.tolerations }}
       tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- range . }}
+        {{- /* Without a selector a constraint counts nothing, so it counts this release's pods. */}}
+        {{- $own := dict "labelSelector" (dict "matchLabels" (include "krama.selectorLabels" $ | fromYaml)) }}
+        - {{- toYaml (ternary . (merge (deepCopy .) $own) (hasKey . "labelSelector")) | nindent 10 }}
+        {{- end }}
       {{- end }}
       {{- if .Values.affinity }}
       affinity: {{- toYaml .Values.affinity | nindent 8 }}

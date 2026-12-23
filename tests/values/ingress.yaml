@@ -1,0 +1,16 @@
+# expect: objs['Ingress/krama']['spec']['rules'][0]['http']['paths'][0]['pathType'] == 'Prefix'
+# expect: objs['Ingress/krama']['spec']['rules'][1]['http']['paths'][0]['path'] == '/krama'
+# expect: objs['Ingress/krama']['spec']['tls'][0]['secretName'] == 'krama-tls'
+# expect: objs['Ingress/krama']['spec']['rules'][0]['http']['paths'][0]['backend']['service']['port'] == {'name': objs['Service/krama']['spec']['ports'][0]['name']}
+provisioner:
+  enabled: false
+publicUrl: https://krama.example.com
+ingress:
+  enabled: true
+  className: nginx
+  labels: { team: platform }
+  annotations: { nginx.ingress.kubernetes.io/proxy-read-timeout: '3600' }
+  hosts:
+    - host: krama.example.com
+    - { host: other.example.com, paths: [{ path: /krama, pathType: Exact }] }
+  tls: [{ secretName: krama-tls, hosts: [krama.example.com, other.example.com] }]

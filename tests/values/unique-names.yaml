@@ -1,0 +1,6 @@
+# expect: 'ClusterRole/krama-system.krama-provisioner' in objs and 'PriorityClass/krama-sandbox-warm.krama-system.krama' in objs
+# expect: 'Deployment/krama' in objs and 'Service/krama' in objs
+provisioner:
+  runnerImage: ghcr.io/kramahq/runner:example
+  namespacePrefix: second
+clusterScope: { uniqueNames: true }

@@ -1,0 +1,21 @@
+# expect: objs['Service/krama']['spec']['externalTrafficPolicy'] == 'Local'
+# expect: objs['Service/krama']['spec']['loadBalancerSourceRanges'] == ['203.0.113.0/24']
+# expect: objs['Service/krama']['metadata']['annotations'] == {'example.com/lb': 'internal'}
+# expect: objs['Service/krama']['metadata']['labels']['team'] == 'platform'
+# expect: objs['ServiceAccount/krama']['metadata']['annotations']['eks.amazonaws.com/role-arn'].endswith('krama')
+# expect: meta['labels']['azure.workload.identity/use'] == 'true'
+provisioner:
+  enabled: false
+service:
+  type: LoadBalancer
+  labels: { team: platform }
+  annotations: { example.com/lb: internal }
+  loadBalancerClass: example.com/internal
+  loadBalancerSourceRanges: [203.0.113.0/24]
+  externalTrafficPolicy: Local
+  ipFamilyPolicy: PreferDualStack
+  ipFamilies: [IPv4, IPv6]
+serviceAccount:
+  labels: { team: platform }
+  annotations: { eks.amazonaws.com/role-arn: 'arn:aws:iam::111122223333:role/krama' }
+podLabels: { azure.workload.identity/use: 'true' }

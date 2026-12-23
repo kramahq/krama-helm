@@ -1,0 +1,4 @@
+# error: needs at least one entry in ingress.hosts
+provisioner:
+  enabled: false
+ingress: { enabled: true }

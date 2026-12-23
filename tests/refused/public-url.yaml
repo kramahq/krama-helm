@@ -1,0 +1,4 @@
+# error: publicUrl
+provisioner:
+  enabled: false
+publicUrl: krama.example.com
