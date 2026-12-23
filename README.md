@@ -163,7 +163,8 @@ envFromSecrets: [krama-oidc] # a Secret with the key OIDC_CLIENT_SECRET
 **A private certificate authority.** `customCA.existingConfigMap` (or `existingSecret`) names an object with a PEM file under
 `customCA.key`, `ca.crt` by default. Node.js adds it to the authorities it trusts (`NODE_EXTRA_CA_CERTS`). git reads one
 bundle in place of the system's, so an init container joins the image's bundle with yours and `GIT_SSL_CAINFO` names the
-result; `customCA.git: false` leaves git alone. The sandboxes are not covered: put the authority in the runner image.
+result; `customCA.git: false` leaves git alone. The server image must have
+`/etc/ssl/certs/ca-certificates.crt`: the first published builds did not, and had no git either. The sandboxes are not covered: put the authority in the runner image.
 
 **Anything else.** `extraEnv`, `extraEnvFrom`, `extraVolumes`, `extraVolumeMounts` and `initContainers` take what Kubernetes
 takes and are added as they are.
@@ -730,6 +731,8 @@ anchors.
 - The Ingress and the HTTPRoute with a real controller. They are only checked against their schemas, and so is the
   ServiceMonitor.
 - Hosted runs: the install test makes the RBAC and the admission policy, and starts no sandbox.
+- That the network policy blocks what it should. The install test runs the server with it, with and without Postgres.
+- The release workflow, which has never run.
 - Backup and restore as written above, and a rollback across a database migration.
 
 ## Versions
